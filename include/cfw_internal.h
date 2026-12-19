@@ -117,6 +117,7 @@ typedef struct
     uint64_t applyRuid; /* the settings file sent last with command 64 */
     uint64_t playRuid;   /* the content sent last with command 71 */
     uint64_t remoteRuid; /* the content command 71 started, while the box plays it */
+    uint64_t streamRuid; /* the virtual stream tonie of the last play with a URL, deleted at the next; kept in the box state */
     time_t lastSyncCheck;
     uint32_t syncUnanswered; /* command 6 sent without a freshness check since */
     bool syncStalled;        /* files are due but none fitted into the last answer */
@@ -219,6 +220,8 @@ void cfw_format_ruid(uint64_t ruid, char text[17]);
 bool cfw_store_read_tag(uint64_t ruid, uint8_t *file, size_t *length);
 bool cfw_store_write_tag(uint64_t ruid, const uint8_t *file, size_t length);
 size_t cfw_store_list_tags(uint64_t **ruids);
+/* the files and the folder of a virtual tonie */
+void cfw_delete_virtual(settings_t *settings, uint64_t ruid);
 
 uint32_t cfw_firmware_choose(settings_t *settings, const cfw_box_t *box, uint32_t currentVersion);
 /* the platform of the images a box takes: "esp32" for a box with the ESP32-S3, else "cc3200" */

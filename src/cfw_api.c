@@ -716,7 +716,8 @@ static int remote_command(const cJSON *json, uint8_t *args, size_t *argsLength, 
     {
         args[(*argsLength)++] = step;
     }
-    else if (command == CFW_CMD_PLAY && cJSON_IsString(cJSON_GetObjectItemCaseSensitive(json, "file")))
+    else if (command == CFW_CMD_PLAY && (cJSON_IsString(cJSON_GetObjectItemCaseSensitive(json, "file")) ||
+                                         cJSON_IsString(cJSON_GetObjectItemCaseSensitive(json, "url"))))
     {
         *argsLength = 8; /* the RUID of the virtual tonie, filled in by the caller */
     }
@@ -808,6 +809,95 @@ static uint_t virtual_tonie(HttpConnection *connection, settings_t *settings, co
     return status;
 }
 
+void cfw_delete_virtual(settings_t *settings, uint64_t value)
+{
+    char ruid[17];
+    char *contentPath = NULL;
+    cfw_format_ruid(value, ruid);
+    getContentPathFromCharRUID(ruid, &contentPath, settings);
+    char *jsonPath = custom_asprintf("%s.json", contentPath);
+    char *streamPath = custom_asprintf("%s.stream", contentPath);
+    fsDeleteFile(jsonPath);
+    fsDeleteFile(streamPath);
+    fsDeleteFile(contentPath);
+    char *separator = strrchr(contentPath, PATH_SEPARATOR);
+    if (separator != NULL)
+    {
+        *separator = '\0';
+        fsRemoveDir(contentPath); /* only when nothing else is in it */
+    }
+    TRACE_INFO("CFW: virtual tonie %s deleted\r\n", ruid);
+    osFreeMem(jsonPath);
+    osFreeMem(streamPath);
+    osFreeMem(contentPath);
+}
+
+/* a hidden stream tonie of its own per play of a URL, so the box never continues an older stream it holds
+   under that RUID; the one of the box's previous play is deleted */
+static uint_t virtual_stream(HttpConnection *connection, settings_t *settings, const char *url, uint8_t args[8], char *message, size_t messageSize)
+{
+    static uint32_t lastId;
+    if (osStrstr(url, "://") == NULL)
+    {
+        osSnprintf(message, messageSize, "url invalid");
+        return 400;
+    }
+    if (!web_acl_source_allowed(connection, url))
+    {
+        osSnprintf(message, messageSize, "only an admin may play a URL");
+        return 403;
+    }
+    cfw_lock();
+    uint32_t id = (uint32_t)time(NULL);
+    if (id <= lastId)
+    {
+        id = lastId + 1;
+    }
+    lastId = id;
+    cfw_unlock();
+    char ruid[17];
+    osSnprintf(ruid, sizeof(ruid), "%08" PRIx32 CFW_VIRTUAL_RUID_SUFFIX, id);
+    tonie_info_t *info = getTonieInfoFromRuid(ruid, true, settings);
+    osFreeMem(info->json.source);
+    info->json.source = strdup(url);
+    info->json.live = true;
+    info->json.nocloud = true;
+    info->json.hide = true;
+    info->json._updated = true;
+    saveTonieInfo(info, true);
+    freeTonieInfo(info);
+    uint64_t value = 0;
+    cfw_parse_ruid(ruid, &value);
+    cfw_ruid_to_bytes(value, args);
+    cfw_lock();
+    cfw_box_t *box = cfw_box_get(settings);
+    uint64_t previous = 0;
+    if (box != NULL)
+    {
+        previous = box->streamRuid;
+        box->streamRuid = value;
+        cfw_box_save(box); /* so the next play deletes it, also after a restart of TeddyCloud */
+    }
+    cfw_unlock();
+    if (previous != 0 && previous != value)
+    {
+        cfw_delete_virtual(settings, previous);
+    }
+    return 200;
+}
+
+/* the answer to a play of a virtual tonie names its RUID, which the box's status then shows */
+static error_t send_play_result(HttpConnection *connection, uint_t statusCode, const char *message, const uint8_t args[8])
+{
+    char ruid[17];
+    cfw_format_ruid(cfw_ruid_from_bytes(args), ruid);
+    cJSON *json = cJSON_CreateObject();
+    cJSON_AddBoolToObject(json, "ok", statusCode == 200);
+    cJSON_AddStringToObject(json, "message", message);
+    cJSON_AddStringToObject(json, "ruid", ruid);
+    return send_json(connection, json, statusCode);
+}
+
 error_t handleApiCfwRemote(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)
 {
     if (!get_settings()->cfw.enabled)
@@ -825,11 +915,16 @@ error_t handleApiCfwRemote(HttpConnection *connection, const char_t *uri, const 
     char message[128] = "invalid JSON";
     int command = json ? remote_command(json, args, &argsLength, message, sizeof(message)) : -1;
     const char *file = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(json, "file"));
-    bool virtualTonie = command == CFW_CMD_PLAY && file != NULL;
+    const char *url = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(json, "url"));
+    bool virtualTonie = command == CFW_CMD_PLAY && (file != NULL || url != NULL);
     uint_t status = command < 0 ? 400 : 200;
-    if (virtualTonie)
+    if (command == CFW_CMD_PLAY && file != NULL)
     {
         status = virtual_tonie(connection, settings, file, args, message, sizeof(message));
+    }
+    else if (command == CFW_CMD_PLAY && url != NULL)
+    {
+        status = virtual_stream(connection, settings, url, args, message, sizeof(message));
     }
     cJSON_Delete(json);
     if (status != 200)
@@ -847,6 +942,10 @@ error_t handleApiCfwRemote(HttpConnection *connection, const char_t *uri, const 
     }
 
     status = cfw_remote_send(settings, (uint8_t)command, args, argsLength, message, sizeof(message));
+    if (virtualTonie)
+    {
+        return send_play_result(connection, status, message, args);
+    }
     return send_message(connection, status, message);
 }
 

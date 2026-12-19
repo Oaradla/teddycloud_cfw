@@ -650,6 +650,9 @@ def test_virtual_tonie_plays_library_content(box, box_id, start):
         status, _, body = box.request("GET", f"/v1/content/{ruid}")
         assert status == 200 and body == expected
         assert api("GET", f"/api/settings/get/internal.last_ruid?overlay={box_id}")[1] == last
+        # neither the content request nor a claim shows the virtual tonie among the tonies
+        box.request("GET", f"/v1/claim/{ruid}")
+        assert api_json("GET", f"/content/json/get/{ruid.lower()}?overlay={box_id}")[1]["hide"] is True
 
         playing = struct.pack("<9I", 2, int.from_bytes(args[:4], "little"), int.from_bytes(args[4:], "little"), 0, 0, 0, 6 | (15 << 8), 0, 0)
         box.rtnl(cfw.record(cfw.FUNC_REMOTE_RESULT, struct.pack("<III", 71, 0, 0), **start.next()),
@@ -661,6 +664,39 @@ def test_virtual_tonie_plays_library_content(box, box_id, start):
     finally:
         sock.close()
         os.remove(taf)
+
+
+def test_play_of_a_url_gets_a_new_hidden_stream_tonie_each_time(box, box_id, start):
+    """a URL played on the box: a hidden stream tonie of its own per play, named in the answer, so the
+    box never continues an older stream it holds; the one of the previous play is deleted"""
+    sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL, **start.next()), keep_open=True)
+    try:
+        reader = cfw.FrameReader(sock)
+        ruids = []
+        for n in range(2):
+            url = f"http://127.0.0.1:9/stream{n}.mp3"
+            status, text = api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "url": url})
+            assert status == 200, text
+            ruid = json.loads(text)["ruid"].lower()
+            assert ruid.endswith("76697274")
+            frames = []
+            wait_until(lambda: frames.extend(reader.frames(0.5)) or any((1, 71) in f for f in frames), timeout=10)
+            args = next(v for f in frames if (1, 71) in f for field, v in f if field == 3)
+            assert args.hex() == ruid
+            entry = api_json("GET", f"/content/json/get/{ruid}?overlay={box_id}")[1]
+            assert entry["source"] == url and entry["hide"] is True and entry["nocloud"] is True
+            box.request("GET", f"/v1/claim/{ruid.upper()}")
+            assert api_json("GET", f"/content/json/get/{ruid}?overlay={box_id}")[1]["hide"] is True
+            # kept with the box state, so the next play deletes it also after a restart of TeddyCloud
+            state = json.load(open(os.path.join(SANDBOX, "config", "cfw", "boxes", f"{box_id}.json")))
+            assert state["streamRuid"].lower() == ruid
+            ruids.append(ruid)
+        assert ruids[0] != ruids[1]
+        old = os.path.join(SANDBOX, "data", "content", "default", ruids[0][:8].upper(), ruids[0][8:].upper() + ".json")
+        assert not os.path.exists(old) and not os.path.exists(os.path.dirname(old))
+        assert api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "url": "no-url"})[0] == 400
+    finally:
+        sock.close()
 
 
 def test_battery_report_shown_and_logged(box, box_id, start):

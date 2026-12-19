@@ -413,9 +413,10 @@ error_t handleCloudClaim(HttpConnection *connection, const char_t *uri, const ch
     {
         dumpRuidAuth(&tonieInfo->json, ruid, token);
     }
-    if (tonieInfo->json.hide || !tonieInfo->json.claimed)
+    /* a tag the box uses shows again, but not a virtual tonie of the remote control: it stays hidden */
+    if ((tonieInfo->json.hide && !cfw_is_virtual_ruid(ruid)) || !tonieInfo->json.claimed)
     {
-        tonieInfo->json.hide = false;
+        tonieInfo->json.hide = tonieInfo->json.hide && cfw_is_virtual_ruid(ruid);
         tonieInfo->json.claimed = true;
         tonieInfo->json._updated = true;
     }
@@ -539,7 +540,7 @@ tonie_info_t *getTonieInfoForRequest(HttpConnection *connection, const char_t *u
     {
         dumpRuidAuth(&tonieInfo->json, ruid, token);
     }
-    if (tonieInfo->json.hide)
+    if (tonieInfo->json.hide && !cfw_is_virtual_ruid(ruid))
     {
         tonieInfo->json.hide = false;
         tonieInfo->json._updated = true;

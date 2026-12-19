@@ -255,7 +255,8 @@ bool cfw_tag_is_event(settings_t *settings, uint64_t ruid)
     return cfw_store_read_tag(ruid, file, &length) && file[4] == CFW_TBS_KIND_EVENT;
 }
 
-/* library content the remote control plays without a tag: no tag ends so (their UIDs start with E0) */
+/* library content or a stream the remote control plays without a tag: no tag ends so (their UIDs start
+   with E0) */
 bool cfw_is_virtual_ruid(const char *ruid)
 {
     size_t len = osStrlen(ruid);
@@ -526,6 +527,12 @@ static void box_load(cfw_box_t *box)
     box->offerAttempts = json_number(json, "offerAttempts");
     box->offerStarted = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json, "offerStarted"));
     box->offerDowngrade = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json, "offerDowngrade"));
+    /* a RUID does not fit into a JSON number, so it is kept as its text */
+    const char *streamRuid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(json, "streamRuid"));
+    if (streamRuid == NULL || !cfw_parse_ruid(streamRuid, &box->streamRuid))
+    {
+        box->streamRuid = 0;
+    }
     cJSON *build;
     cJSON_ArrayForEach(build, cJSON_GetObjectItemCaseSensitive(json, "rolledBack"))
     {
@@ -662,6 +669,12 @@ void cfw_box_save(cfw_box_t *box)
     cJSON_AddNumberToObject(json, "offerTime", (double)box->offerTime);
     cJSON_AddNumberToObject(json, "offerAttempts", box->offerAttempts);
     cJSON_AddBoolToObject(json, "offerStarted", box->offerStarted);
+    if (box->streamRuid != 0)
+    {
+        char streamRuid[17];
+        cfw_format_ruid(box->streamRuid, streamRuid);
+        cJSON_AddStringToObject(json, "streamRuid", streamRuid);
+    }
     cJSON_AddBoolToObject(json, "offerDowngrade", box->offerDowngrade);
     cJSON *rolledBack = cJSON_AddArrayToObject(json, "rolledBack");
     for (size_t i = 0; i < box->rolledBackCount; i++)

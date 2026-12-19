@@ -35,6 +35,8 @@
 #define CFW_FUNC_BATTERY 32262
 #define CFW_FUNC_POSITION 32263
 #define CFW_FUNC_POSITION_QUERY 32264
+/* the farewell of a box before its network goes down: it goes off (1) or restarts (2) */
+#define CFW_FUNC_GOODBYE 32265
 /* a position query waits this long for the report of the box the figure still plays on */
 #define CFW_RESUME_WAIT 2
 
@@ -1595,6 +1597,14 @@ void cfw_rtnl_record(client_ctx_t *client_ctx, const TonieRtnlLog2 *log2)
             eventName = "cfw-result";
             osSnprintf(event, sizeof(event), "{\"box\":\"%s\",\"command\":%" PRIu32 ",\"result\":%" PRIu32 "}", box->id, box->lastCommand, box->lastResult);
         }
+        break;
+    case CFW_FUNC_GOODBYE:
+        /* offline at once rather than after CFW_ONLINE_TIMEOUT; its next record brings it back */
+        box->lastLogTime = 0;
+        box->statusValid = false;
+        eventName = "cfw-goodbye";
+        osSnprintf(event, sizeof(event), "{\"box\":\"%s\"}", box->id);
+        TRACE_INFO("CFW: box %s said goodbye\r\n", box->id);
         break;
     case CFW_FUNC_STATUS:
         if (length >= sizeof(box->status))

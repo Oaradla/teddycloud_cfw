@@ -1385,3 +1385,13 @@ def test_setup_page_needs_a_firmware():
             runner.close()
         for build in (first, second):
             api("POST", "/api/cfw/firmware/delete", {"build": build, "platform": "cc3200"})
+
+
+# last in the module: the box is offline afterwards until its next record
+def test_goodbye_takes_the_box_offline_at_once(box, box_id, start):
+    box.rtnl(cfw.record(cfw.FUNC_BATTERY, cfw.battery(3900), **start.next()))
+    wait_until(lambda: box_entry(box)["online"])
+    box.rtnl(cfw.record(cfw.FUNC_GOODBYE, b"", **start.next()))
+    wait_until(lambda: not box_entry(box)["online"])
+    assert api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["online"] is False
+

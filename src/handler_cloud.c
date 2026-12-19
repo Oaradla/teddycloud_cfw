@@ -377,6 +377,13 @@ error_t handleCloudLog(HttpConnection *connection, const char_t *uri, const char
     return httpWriteResponse(connection, NULL, 0, false);
 }
 
+/* a virtual tonie of the remote control that the box still holds on its card, but that TeddyCloud
+   deleted: loading it would create it again */
+static bool virtual_tonie_deleted(const char *ruid, settings_t *settings)
+{
+    return cfw_is_virtual_ruid(ruid) && !cfw_content_known(ruid, settings);
+}
+
 error_t handleCloudClaim(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)
 {
     error_t ret = NO_ERROR;
@@ -400,6 +407,14 @@ error_t handleCloudClaim(HttpConnection *connection, const char_t *uri, const ch
     time_format_current(current_time);
     mqtt_sendBoxEvent("LastCloudClaimTime", current_time, client_ctx);
     setLastRuid(ruid, client_ctx->settingsNoOverlay);
+
+    if (virtual_tonie_deleted(ruid, client_ctx->settings))
+    {
+        TRACE_INFO(" >> virtual tonie %s no longer known, nothing created\r\n", ruid);
+        httpPrepareHeader(connection, NULL, 0);
+        connection->response.statusCode = 204;
+        return httpWriteResponse(connection, NULL, 0, false);
+    }
 
     tonie_info_t *tonieInfo;
     tonieInfo = getTonieInfoFromRuid(ruid, true, client_ctx->settings);
@@ -1083,6 +1098,15 @@ void process_freshness_check(client_ctx_t *client_ctx, TonieFreshnessCheckReques
 
     for (uint16_t i = 0; i < freshReq->n_tonie_infos; i++)
     {
+        char virtualRuid[17];
+        osSprintf(virtualRuid, "%016" PRIX64, bswap_64(freshReq->tonie_infos[i]->uid));
+        if (virtual_tonie_deleted(virtualRuid, settings))
+        {
+            /* marked outdated, so the box frees its copy first when it needs room */
+            TRACE_INFO("  uid: %016" PRIX64 ", deleted virtual tonie, marked outdated\r\n", freshReq->tonie_infos[i]->uid);
+            freshResp->tonie_marked[freshResp->n_tonie_marked++] = freshReq->tonie_infos[i]->uid;
+            continue;
+        }
         uint32_t boxAudioId = freshReq->tonie_infos[i]->audio_id;
         tonie_info_t *tonieInfo;
         tonieInfo = getTonieInfoFromUid(freshReq->tonie_infos[i]->uid, false, settings);

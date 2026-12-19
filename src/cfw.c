@@ -263,6 +263,20 @@ bool cfw_is_virtual_ruid(const char *ruid)
     return len == 16 && !osStrcasecmp(&ruid[8], CFW_VIRTUAL_RUID_SUFFIX);
 }
 
+bool cfw_content_known(const char *ruid, settings_t *settings)
+{
+    char text[17];
+    char *contentPath = NULL;
+    osStrncpy(text, ruid, sizeof(text) - 1);
+    text[sizeof(text) - 1] = '\0';
+    getContentPathFromCharRUID(text, &contentPath, settings);
+    char *jsonPath = contentPath ? custom_asprintf("%s.json", contentPath) : NULL;
+    bool known = jsonPath != NULL && fsFileExists(jsonPath);
+    osFreeMem(jsonPath);
+    osFreeMem(contentPath);
+    return known;
+}
+
 bool cfw_tag_is_event_ruid(settings_t *settings, const char *ruid)
 {
     uint64_t value;

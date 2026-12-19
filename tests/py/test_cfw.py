@@ -694,6 +694,16 @@ def test_play_of_a_url_gets_a_new_hidden_stream_tonie_each_time(box, box_id, sta
         assert ruids[0] != ruids[1]
         old = os.path.join(SANDBOX, "data", "content", "default", ruids[0][:8].upper(), ruids[0][8:].upper() + ".json")
         assert not os.path.exists(old) and not os.path.exists(os.path.dirname(old))
+        # the box still holds the deleted one on its card and claims it: it is not created again
+        status, _, _ = box.request("GET", f"/v1/claim/{ruids[0].upper()}")
+        assert status == 204
+        assert not os.path.exists(old) and not os.path.exists(os.path.dirname(old))
+        # nor by the freshness check, which marks it outdated, so the box frees its copy first
+        uid = int.from_bytes(bytes.fromhex(ruids[0]), "little")
+        status, _, body = box.request("POST", "/v1/freshness-check", cfw.freshness_request(uid, 0x6AB13B80))
+        assert status == 200, body
+        assert (1, struct.pack("<Q", uid)) in cfw.fields(body)
+        assert not os.path.exists(old) and not os.path.exists(os.path.dirname(old))
         assert api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "url": "no-url"})[0] == 400
     finally:
         sock.close()

@@ -636,3 +636,35 @@ bool cfw_version_older(const char *version, const char *than)
     }
     return false;
 }
+
+bool cfw_taf_block_granule(const uint8_t *block, size_t length, uint64_t *granule)
+{
+    bool found = false;
+    size_t pos = 0;
+    /* page header: "OggS", version, type, granule (8), serial, sequence, checksum, segment count, segment table */
+    while (pos + 27 <= length && !memcmp(&block[pos], "OggS", 4))
+    {
+        uint8_t segments = block[pos + 26];
+        if (pos + 27 + segments > length)
+        {
+            break;
+        }
+        size_t size = 27 + segments;
+        for (uint8_t i = 0; i < segments; i++)
+        {
+            size += block[pos + 27 + i];
+        }
+        if (pos + size > length)
+        {
+            break;
+        }
+        uint64_t value = (uint64_t)cfw_le32(&block[pos + 6]) | ((uint64_t)cfw_le32(&block[pos + 10]) << 32);
+        if (value != UINT64_MAX) /* no packet ends on this page */
+        {
+            *granule = value;
+            found = true;
+        }
+        pos += size;
+    }
+    return found;
+}

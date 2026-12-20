@@ -19,6 +19,7 @@ void test_cfw_tbs(void);
 void test_cfw_zip(void);
 void test_cfw_page_label(void);
 void test_cfw_version_older(void);
+void test_cfw_taf_block_granule(void);
 void test_cfw_ruid(void);
 void test_cfw_event_for_basic_box(void);
 void test_cfw_event_temporary(void);

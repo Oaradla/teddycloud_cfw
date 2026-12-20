@@ -33,6 +33,7 @@ static const test_case_t tests[] = {
     {"cfw_zip", test_cfw_zip},
     {"cfw_page_label", test_cfw_page_label},
     {"cfw_version_older", test_cfw_version_older},
+    {"cfw_taf_block_granule", test_cfw_taf_block_granule},
     {"cfw_ruid", test_cfw_ruid},
     {"cfw_event_for_basic_box", test_cfw_event_for_basic_box},
     {"cfw_event_temporary", test_cfw_event_temporary},

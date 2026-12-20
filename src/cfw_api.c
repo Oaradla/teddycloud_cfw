@@ -14,6 +14,7 @@
 #include "server_helpers.h"
 #include "handler.h"
 #include "tonie_audio_playlist.h"
+#include "toniefile.h"
 
 #define CFW_BODY_MAX 8192
 
@@ -990,6 +991,57 @@ static void add_virtual_file(HttpConnection *connection, settings_t *settings, c
     freeTonieInfo(info);
 }
 
+/* the seconds played of what the box plays: the granule position of the last TAF block the box read, so also a
+   stream encoded with a variable bitrate shows the exact time */
+static void add_seconds(settings_t *settings, cJSON *status)
+{
+    char *ruid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(status, "ruid"));
+    cJSON *position = cJSON_GetObjectItemCaseSensitive(status, "position");
+    /* the position counts the blocks read, the header block of the TAF included */
+    if (ruid == NULL || ruid[0] == '\0' || !cJSON_IsNumber(position) || position->valuedouble < 2)
+    {
+        return;
+    }
+    if (!cfw_content_known(ruid, settings))
+    {
+        return; /* no entry: none is created by asking */
+    }
+    tonie_info_t *info = getTonieInfoFromRuid(ruid, false, settings);
+    char *path = NULL;
+    const char *source = info->json.source;
+    /* what TeddyCloud encodes for the box (a stream, a playlist), else the TAF of the library or the content */
+    if (info->json._streamFile != NULL && fsFileExists(info->json._streamFile))
+    {
+        path = strdup(info->json._streamFile);
+    }
+    else if (source != NULL && !osStrncmp(source, "lib://", 6))
+    {
+        path = strdup(source);
+        resolveSpecialPathPrefix(&path, get_settings());
+    }
+    else if (info->contentPath != NULL)
+    {
+        path = strdup(info->contentPath);
+    }
+    freeTonieInfo(info);
+    FsFile *file = path ? fsOpenFile(path, FS_FILE_MODE_READ) : NULL;
+    osFreeMem(path);
+    if (file == NULL)
+    {
+        return;
+    }
+    uint8_t *block = osAllocMem(TONIEFILE_FRAME_SIZE);
+    size_t length = 0;
+    uint64_t granule;
+    if (block != NULL && fsSeekFile(file, (int_t)((uint32_t)position->valuedouble - 1) * TONIEFILE_FRAME_SIZE, FS_SEEK_SET) == NO_ERROR &&
+        fsReadFile(file, block, TONIEFILE_FRAME_SIZE, &length) == NO_ERROR && cfw_taf_block_granule(block, length, &granule))
+    {
+        cJSON_AddNumberToObject(status, "seconds", (double)granule / 48000.0);
+    }
+    osFreeMem(block);
+    fsCloseFile(file);
+}
+
 error_t handleApiCfwStatus(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)
 {
     if (!get_settings()->cfw.enabled)
@@ -1032,6 +1084,7 @@ error_t handleApiCfwStatus(HttpConnection *connection, const char_t *uri, const 
     }
     cfw_unlock();
     add_virtual_file(connection, settings, cJSON_GetObjectItemCaseSensitive(json, "status"));
+    add_seconds(settings, cJSON_GetObjectItemCaseSensitive(json, "status"));
     return send_json(connection, json, 200);
 }
 

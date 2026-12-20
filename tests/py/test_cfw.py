@@ -627,6 +627,21 @@ def test_remote_result_and_status(box, box_id, start):
     assert data["lastResult"]["command"] == 72 and data["lastResult"]["result"] == 0
 
 
+def ogg_granule(block):
+    """the granule position of the last Ogg page in a TAF block that ends a packet"""
+    pos, granule = 0, None
+    while pos + 27 <= len(block) and block[pos:pos + 4] == b"OggS":
+        segments = block[pos + 26]
+        size = 27 + segments + sum(block[pos + 27:pos + 27 + segments])
+        if pos + size > len(block):
+            break
+        value = struct.unpack_from("<Q", block, pos + 6)[0]
+        if value != 2**64 - 1:
+            granule = value
+        pos += size
+    return granule
+
+
 def test_virtual_tonie_plays_library_content(box, box_id, start):
     """a TAF of the library played on the box without a tag: a hidden content entry of its own per
     audio id, which the box's content request gets and which never becomes the box's last tonie"""
@@ -660,6 +675,11 @@ def test_virtual_tonie_plays_library_content(box, box_id, start):
         wait_until(lambda: api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["status"]["ruid"] == ruid)
         data = api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["status"]
         assert data["remotePlay"] is True and data["file"] == "__virtual.taf"
+        # the seconds played: the granule position of the last block read (block 3, the header included)
+        at_block_3 = struct.pack("<9I", 2, int.from_bytes(args[:4], "little"), int.from_bytes(args[4:], "little"), 0, 0, 3, 6 | (15 << 8), 0, 0)
+        box.rtnl(cfw.record(cfw.FUNC_STATUS, at_block_3, **start.next()))
+        wait_until(lambda: api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["status"]["position"] == 3)
+        assert api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["status"]["seconds"] == pytest.approx(ogg_granule(expected[2 * 4096:3 * 4096]) / 48000)
         assert api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "file": "missing.taf"})[0] == 400
     finally:
         sock.close()

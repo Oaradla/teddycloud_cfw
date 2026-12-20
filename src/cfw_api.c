@@ -975,46 +975,30 @@ static void add_status(cJSON *json, const cfw_box_t *box)
 }
 
 /* the library file a virtual tonie plays, for those who may read it */
-static void add_virtual_file(HttpConnection *connection, settings_t *settings, cJSON *status)
+/* what the box plays: the library file of a virtual tonie the login may see, and the seconds played, the granule
+   position of the last TAF block the box read, so also a stream encoded with a variable bitrate shows the exact
+   time; nothing for a RUID without a content entry, which asking would create */
+static void add_content(HttpConnection *connection, settings_t *settings, cJSON *status)
 {
     char *ruid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(status, "ruid"));
-    if (ruid == NULL || !cfw_is_virtual_ruid(ruid))
+    if (ruid == NULL || ruid[0] == '\0' || !cfw_content_known(ruid, settings))
     {
         return;
     }
     tonie_info_t *info = getTonieInfoFromRuid(ruid, false, settings);
     const char *source = info->json.source;
-    if (source != NULL && !osStrncmp(source, "lib://", 6) && web_acl_source_allowed(connection, source))
+    bool library = source != NULL && !osStrncmp(source, "lib://", 6);
+    if (library && cfw_is_virtual_ruid(ruid) && web_acl_source_allowed(connection, source))
     {
         cJSON_AddStringToObject(status, "file", source + 6);
     }
-    freeTonieInfo(info);
-}
-
-/* the seconds played of what the box plays: the granule position of the last TAF block the box read, so also a
-   stream encoded with a variable bitrate shows the exact time */
-static void add_seconds(settings_t *settings, cJSON *status)
-{
-    char *ruid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(status, "ruid"));
-    cJSON *position = cJSON_GetObjectItemCaseSensitive(status, "position");
-    /* the position counts the blocks read, the header block of the TAF included */
-    if (ruid == NULL || ruid[0] == '\0' || !cJSON_IsNumber(position) || position->valuedouble < 2)
-    {
-        return;
-    }
-    if (!cfw_content_known(ruid, settings))
-    {
-        return; /* no entry: none is created by asking */
-    }
-    tonie_info_t *info = getTonieInfoFromRuid(ruid, false, settings);
     char *path = NULL;
-    const char *source = info->json.source;
     /* what TeddyCloud encodes for the box (a stream, a playlist), else the TAF of the library or the content */
     if (info->json._streamFile != NULL && fsFileExists(info->json._streamFile))
     {
         path = strdup(info->json._streamFile);
     }
-    else if (source != NULL && !osStrncmp(source, "lib://", 6))
+    else if (library)
     {
         path = strdup(source);
         resolveSpecialPathPrefix(&path, get_settings());
@@ -1024,7 +1008,9 @@ static void add_seconds(settings_t *settings, cJSON *status)
         path = strdup(info->contentPath);
     }
     freeTonieInfo(info);
-    FsFile *file = path ? fsOpenFile(path, FS_FILE_MODE_READ) : NULL;
+    cJSON *position = cJSON_GetObjectItemCaseSensitive(status, "position");
+    /* the position counts the blocks read, the header block of the TAF included */
+    FsFile *file = (path != NULL && cJSON_IsNumber(position) && position->valuedouble >= 2) ? fsOpenFile(path, FS_FILE_MODE_READ) : NULL;
     osFreeMem(path);
     if (file == NULL)
     {
@@ -1083,8 +1069,7 @@ error_t handleApiCfwStatus(HttpConnection *connection, const char_t *uri, const 
         }
     }
     cfw_unlock();
-    add_virtual_file(connection, settings, cJSON_GetObjectItemCaseSensitive(json, "status"));
-    add_seconds(settings, cJSON_GetObjectItemCaseSensitive(json, "status"));
+    add_content(connection, settings, cJSON_GetObjectItemCaseSensitive(json, "status"));
     return send_json(connection, json, 200);
 }
 

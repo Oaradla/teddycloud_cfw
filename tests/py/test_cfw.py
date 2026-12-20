@@ -714,6 +714,14 @@ def test_play_of_a_url_gets_a_new_hidden_stream_tonie_each_time(box, box_id, sta
         assert ruids[0] != ruids[1]
         old = os.path.join(SANDBOX, "data", "content", "default", ruids[0][:8].upper(), ruids[0][8:].upper() + ".json")
         assert not os.path.exists(old) and not os.path.exists(os.path.dirname(old))
+        # the box reports the deleted one until it starts the new one: asking for its status creates nothing
+        previous = bytes.fromhex(ruids[0])
+        playing = struct.pack("<9I", 2, int.from_bytes(previous[:4], "little"), int.from_bytes(previous[4:], "little"), 0, 0, 5, 6 | (15 << 8), 0, 0)
+        box.rtnl(cfw.record(cfw.FUNC_STATUS, playing, **start.next()))
+        wait_until(lambda: api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["status"]["ruid"].lower() == ruids[0])
+        status_entry = api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["status"]
+        assert "seconds" not in status_entry and "file" not in status_entry
+        assert not os.path.exists(old) and not os.path.exists(os.path.dirname(old))
         # the box still holds the deleted one on its card and claims it: it is not created again
         status, _, _ = box.request("GET", f"/v1/claim/{ruids[0].upper()}")
         assert status == 204

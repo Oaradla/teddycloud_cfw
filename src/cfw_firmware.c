@@ -1745,6 +1745,7 @@ static void github_task(void *param)
 /* the automatic download from GitHub, every cfw.firmware.github_interval hours */
 void cfw_loop(void)
 {
+    cfw_purge_loop();
     settings_t *settings = get_settings();
     if (!cfw_enabled(settings) || settings->cfw.firmware.github_download == 0 || settings->cfw.firmware.github_repo == NULL || settings->cfw.firmware.github_repo[0] == '\0')
     {

@@ -734,8 +734,7 @@ static int remote_command(const cJSON *json, uint8_t *args, size_t *argsLength, 
     return command;
 }
 
-/* the audio id of a TAF or playlist of the library, 0 without one */
-static uint32_t library_audio_id(const char *source)
+uint32_t cfw_library_audio_id(const char *source)
 {
     char *path = strdup(source);
     resolveSpecialPathPrefix(&path, get_settings());
@@ -781,7 +780,7 @@ static uint_t virtual_tonie(HttpConnection *connection, settings_t *settings, co
         osSnprintf(message, messageSize, "no right on this file");
         status = 403;
     }
-    else if ((audioId = library_audio_id(source)) == 0)
+    else if ((audioId = cfw_library_audio_id(source)) == 0)
     {
         osSnprintf(message, messageSize, "no TAF or playlist");
         status = 400;
@@ -1331,6 +1330,24 @@ error_t handleApiCfwFirmwareGithub(HttpConnection *connection, const char_t *uri
     char message[256];
     error_t err = cfw_github_check(message, sizeof(message));
     return send_message(connection, err == NO_ERROR ? 200 : 502, message);
+}
+
+error_t handleApiCfwPurge(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)
+{
+    if (!get_settings()->cfw.enabled)
+    {
+        return send_disabled(connection);
+    }
+    cfw_purge_result_t result;
+    if (!cfw_purge(&result))
+    {
+        return send_message(connection, 409, "a purge runs already");
+    }
+    cJSON *json = cJSON_CreateObject();
+    cJSON_AddBoolToObject(json, "ok", true);
+    cJSON_AddNumberToObject(json, "stream", (double)result.stream);
+    cJSON_AddNumberToObject(json, "library", (double)result.library);
+    return send_json(connection, json, 200);
 }
 
 error_t handleApiCfwFirmwareGithubDownload(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)

@@ -709,6 +709,57 @@ def test_play_of_a_url_gets_a_new_hidden_stream_tonie_each_time(box, box_id, sta
         sock.close()
 
 
+def test_purge_deletes_stream_tonies_no_box_played_last(box, box_id, start):
+    """the purge deletes a stream tonie whose deletion at the next play was missed, an empty leftover, and the
+    virtual tonies of library files that are gone or have another audio id; the stream tonie the box played
+    last, one younger than an hour and the tonie of a library file as it is stay"""
+    content = os.path.join(SANDBOX, "data", "content", "default")
+
+    def entry(ruid, source):
+        folder = os.path.join(content, ruid[:8].upper())
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, ruid[8:].upper() + ".json"), "w") as f:
+            json.dump({"source": source, "live": True, "nocloud": True, "hide": True}, f)
+        with open(os.path.join(folder, ruid[8:].upper()), "wb") as f:
+            f.write(b"\0")
+        return folder
+
+    taf = os.path.join(SANDBOX, "data", "library", "__purge.taf")
+    os.makedirs(os.path.dirname(taf), exist_ok=True)
+    with open(os.path.join(os.path.dirname(__file__), "..", "..", "contrib", "data", "www", "cfw", "event-notice-en.taf"), "rb") as f, open(taf, "wb") as w:
+        w.write(f.read())
+    sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL, **start.next()), keep_open=True)
+    try:
+        status, text = api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "url": "http://127.0.0.1:9/now.mp3"})
+        assert status == 200, text
+        current = json.loads(text)["ruid"].lower()
+        status, text = api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "file": "__purge.taf"})
+        assert status == 200, text
+        library = os.path.join(content, json.loads(text)["ruid"][:8].upper())
+    finally:
+        sock.close()
+    orphan = entry("60000001" + "76697274", "http://127.0.0.1:9/earlier.mp3")
+    empty = entry("60000002" + "76697274", "")
+    gone = entry("60000003" + "76697274", "lib://somewhere.taf")
+    changed = entry(f"{int(os.path.basename(library), 16) - 1:08x}" + "76697274", "lib://__purge.taf")
+    young = entry(f"{int(time.time()) + 600:08x}" + "76697274", "http://127.0.0.1:9/young.mp3")
+    try:
+        status, text = api("POST", "/api/cfw/purge")
+        assert status == 200, text
+        # the library tonie of test_virtual_tonie_plays_library_content, whose file is gone, may count too
+        assert json.loads(text)["stream"] == 2 and json.loads(text)["library"] >= 2
+        assert not os.path.exists(orphan) and not os.path.exists(empty)
+        assert not os.path.exists(gone) and not os.path.exists(changed)
+        assert os.path.exists(library) and os.path.exists(young)
+        assert os.path.exists(os.path.join(content, current[:8].upper(), current[8:].upper() + ".json"))
+    finally:
+        os.remove(taf)
+        for folder in (library, young):
+            for name in os.listdir(folder):
+                os.remove(os.path.join(folder, name))
+            os.rmdir(folder)
+
+
 def test_battery_report_shown_and_logged(box, box_id, start):
     later = start.next()
     later["uptime"] += 120000

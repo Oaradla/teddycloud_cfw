@@ -446,6 +446,53 @@ static size_t list_tags(settings_t *settings, uint64_t **ruids)
     return count;
 }
 
+size_t cfw_stream_ruids(uint64_t **ruids)
+{
+    size_t count = 0;
+    size_t size = 0;
+    *ruids = NULL;
+    /* also the boxes that have not asked since the start, so every box state is read */
+    char *dir = cfw_dir(get_settings()->internal.configdirfull, "boxes");
+    FsDir *boxes = dir ? fsOpenDir(dir) : NULL;
+    FsDirEntry entry;
+    while (boxes != NULL && fsReadDir(boxes, &entry) == NO_ERROR)
+    {
+        size_t len = osStrlen(entry.name);
+        if (len <= 5 || osStrcasecmp(&entry.name[len - 5], ".json"))
+        {
+            continue;
+        }
+        char *path = custom_asprintf("%s%c%s", dir, PATH_SEPARATOR, entry.name);
+        size_t length = 0;
+        char *text = path ? (char *)cfw_read_file(path, 64 * 1024, &length) : NULL;
+        cJSON *json = text ? cJSON_ParseWithLength(text, length) : NULL;
+        uint64_t ruid;
+        const char *streamRuid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(json, "streamRuid"));
+        if (streamRuid != NULL && cfw_parse_ruid(streamRuid, &ruid))
+        {
+            add_ruid(ruids, &count, &size, ruid);
+        }
+        cJSON_Delete(json);
+        osFreeMem(text);
+        osFreeMem(path);
+    }
+    if (boxes != NULL)
+    {
+        fsCloseDir(boxes);
+    }
+    osFreeMem(dir);
+    cfw_lock();
+    for (size_t i = 0; i < MAX_OVERLAYS; i++)
+    {
+        if (cfw_boxes[i].loaded && cfw_boxes[i].streamRuid != 0)
+        {
+            add_ruid(ruids, &count, &size, cfw_boxes[i].streamRuid);
+        }
+    }
+    cfw_unlock();
+    return count;
+}
+
 /* box state: <configdir>/cfw/boxes/<box>.json (box ids are sanitized by the settings) */
 static char *box_state_path(const char *boxId)
 {

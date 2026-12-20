@@ -207,6 +207,7 @@ request_type_t request_paths[] = {
     {REQ_POST, "/api/cfw/firmware/edit", SERTY_WEB, &handleApiCfwFirmwareEdit},
     {REQ_POST, "/api/cfw/firmware/delete", SERTY_WEB, &handleApiCfwFirmwareDelete},
     {REQ_POST, "/api/cfw/firmware/githubDownload", SERTY_WEB, &handleApiCfwFirmwareGithubDownload},
+    {REQ_POST, "/api/cfw/purge", SERTY_WEB, &handleApiCfwPurge},
     {REQ_POST, "/api/cfw/firmware/github", SERTY_WEB, &handleApiCfwFirmwareGithub},
     {REQ_GET, "/api/cfw/firmware/package", SERTY_WEB, &handleApiCfwFirmwarePackage},
     {REQ_GET, "/api/cfw/firmware/esp32Image", SERTY_WEB, &handleApiCfwFirmwareEsp32Image},

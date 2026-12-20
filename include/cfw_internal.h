@@ -220,8 +220,23 @@ void cfw_format_ruid(uint64_t ruid, char text[17]);
 bool cfw_store_read_tag(uint64_t ruid, uint8_t *file, size_t *length);
 bool cfw_store_write_tag(uint64_t ruid, const uint8_t *file, size_t length);
 size_t cfw_store_list_tags(uint64_t **ruids);
+/* the virtual stream tonies of the boxes' last plays with a URL, from their box states */
+size_t cfw_stream_ruids(uint64_t **ruids);
 /* the files and the folder of a virtual tonie */
 void cfw_delete_virtual(settings_t *settings, uint64_t ruid);
+/* the audio id of a TAF or playlist of the library (lib://...), 0 without one */
+uint32_t cfw_library_audio_id(const char *source);
+
+typedef struct
+{
+    size_t stream;  /* virtual stream tonies no box played last */
+    size_t library; /* virtual tonies of library files gone or changed since */
+} cfw_purge_result_t;
+
+/* deletes the virtual tonies nothing needs any more; false when a purge runs already */
+bool cfw_purge(cfw_purge_result_t *result);
+/* a purge shortly after the start and once a day */
+void cfw_purge_loop(void);
 
 uint32_t cfw_firmware_choose(settings_t *settings, const cfw_box_t *box, uint32_t currentVersion);
 /* the platform of the images a box takes: "esp32" for a box with the ESP32-S3, else "cc3200" */

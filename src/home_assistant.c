@@ -307,7 +307,7 @@ void ha_setup(t_ha_info *ha_info)
     osSnprintf(ha_info->id, sizeof(ha_info->id), "teddyCloud");
     osSnprintf(ha_info->cu, sizeof(ha_info->cu), "%s", settings_get_string("core.host_url"));
     osSnprintf(ha_info->mf, sizeof(ha_info->mf), "Team RevvoX");
-    osSnprintf(ha_info->mdl, sizeof(ha_info->mdl), "teddyCloud");
+    osSnprintf(ha_info->mdl, sizeof(ha_info->mdl), "TeddyCloud");
     osSnprintf(ha_info->sw, sizeof(ha_info->sw), "%s (%s)", get_settings()->internal.version.id, get_settings()->internal.version.git_sha_short);
     osSnprintf(ha_info->hw, sizeof(ha_info->hw), "%s %s", get_settings()->internal.version.platform, get_settings()->internal.version.architecture);
 

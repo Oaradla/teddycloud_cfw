@@ -1539,7 +1539,7 @@ error_t file_save_end(void *in_ctx)
     return NO_ERROR;
 }
 
-/* uploaded box certificates include private.der, keep them readable by teddyCloud only */
+/* uploaded box certificates include private.der, keep them readable by TeddyCloud only */
 static error_t file_save_start_cert(void *in_ctx, const char *name, const char *filename)
 {
     error_t error = file_save_start(in_ctx, name, filename);

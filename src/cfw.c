@@ -1285,7 +1285,7 @@ static void reset_box_setting(const char *name, const char *overlay)
 }
 
 /* the box changed its box-wide settings with an event tag: they become settings of this box; a record the
-   box removed (mode clear) gives the box teddyCloud's value again */
+   box removed (mode clear) gives the box TeddyCloud's value again */
 static void apply_global_report(settings_t *settings, const uint8_t *body, size_t length, uint32_t timestamp)
 {
     if (length > sizeof(((cfw_box_t *)0)->globalBody))

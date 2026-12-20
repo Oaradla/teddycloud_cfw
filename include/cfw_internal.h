@@ -167,13 +167,13 @@ typedef struct
     uint32_t size;
     char platform[8];      /* "cc3200" or "esp32" */
     bool original;         /* the original firmware of the ESP32 box, for the return */
-    char patches[128];     /* what teddyCloud changed in an original image */
+    char patches[128];     /* what TeddyCloud changed in an original image */
     uint32_t page;         /* the setup page that came with the image (the value of item 7), 0: none */
     char pageLabel[32];    /* its version: its cfw-page-version meta, else the image's version */
     char pageRequires[32]; /* the firmware it needs at least: its cfw-page-requires meta, "" when it names none */
 } cfw_image_t;
 
-/* teddyCloud's patches of an original ESP32 image: hosts replaced by host, the port; empty or 0: none */
+/* TeddyCloud's patches of an original ESP32 image: hosts replaced by host, the port; empty or 0: none */
 typedef struct
 {
     char host[65];

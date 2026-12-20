@@ -1195,7 +1195,7 @@ static error_t upload_end(void *ctx)
     return NO_ERROR;
 }
 
-/* an image into the library; the original firmware of the ESP32 box (app image or flash dump) with teddyCloud's
+/* an image into the library; the original firmware of the ESP32 box (app image or flash dump) with TeddyCloud's
    patches from ?hostname=, ?hostname_old= and ?port= */
 error_t handleApiCfwFirmwareUpload(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)
 {

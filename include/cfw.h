@@ -1,7 +1,7 @@
 #pragma once
 
 /* Support for boxes running the CC3200 custom firmware (CFW): its extension protocol
-   and its firmware update. With cfw.enabled off, teddyCloud behaves as without it. */
+   and its firmware update. With cfw.enabled off, TeddyCloud behaves as without it. */
 
 #include <stdbool.h>
 #include <stdint.h>

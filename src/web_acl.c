@@ -1010,7 +1010,7 @@ static const route_policy_t policies[] = {
     {"/content/", P_CONTENT, NULL, 0, NULL},
     {"/cache/stats.html", P_ADMIN, NULL, 0, NULL},
     {"/cache/", P_ALLOW, NULL, 0, NULL},
-    /* the status in the header: time of teddyCloud and of the Boxine cloud */
+    /* the status in the header: time of TeddyCloud and of the Boxine cloud */
     {"/reverse/v1/time", P_ALLOW, NULL, 0, "GET"},
     {"/reverse", P_ADMIN, NULL, 0, NULL},
     {"/v1/time", P_ALLOW, NULL, 0, "GET"},

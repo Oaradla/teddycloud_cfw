@@ -45,7 +45,7 @@ bool isSecMitIncident(HttpConnection *connection)
 
     if (isSecurityIncident)
     {
-        TRACE_WARNING("Security incident detected, there is information, that you are hosting teddyCloud on a public instance\r\n");
+        TRACE_WARNING("Security incident detected, there is information, that you are hosting TeddyCloud on a public instance\r\n");
         TRACE_WARNING("Please protect the webinterface on ports 80 / 443.\r\n");
         TRACE_WARNING("Otherwise, anybody could extract your box certificates and tonies. This could render your tonies and/or box useless\r\n");
         TRACE_WARNING("Feel free to ask for help on https://forum.revvox.de or https://t.me/toniebox_reverse_engineering\r\n");
@@ -126,7 +126,7 @@ error_t handleSecMitDomain(HttpConnection *connection, const char_t *uri, const 
         {
             settings->internal.security_mit.blacklisted_domain_access = time(NULL);
             TRACE_WARNING("Blacklisted domain access detected: %s with hash %s\r\n", host, hash);
-            TRACE_WARNING("Your domain hash is on list because we found out that your teddyCloud instance is hosted in a way that anybody could access it!\r\n");
+            TRACE_WARNING("Your domain hash is on list because we found out that your TeddyCloud instance is hosted in a way that anybody could access it!\r\n");
             break;
         }
     }

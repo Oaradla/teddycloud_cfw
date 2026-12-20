@@ -614,7 +614,7 @@ error_t httpServerRequestCallback(HttpConnection *connection, const char_t *uri,
         }
 
         checkSecMitHandlers(connection, uri, connection->request.queryString, client_ctx);
-        /* the lock keeps an unprotected teddyCloud from being used publicly; with the web login
+        /* the lock keeps an unprotected TeddyCloud from being used publicly; with the web login
          * it would only let anyone lock out the owners until a restart (the warning stays) */
         if (isSecMitIncident(connection) && get_settings()->security_mit.lockAccess && !web_auth_requires_login())
         {
@@ -1136,7 +1136,7 @@ void server_init(bool test)
 {
     if (test)
     {
-        printf("Docker container started teddyCloud for testing, running smoke test.\r\n");
+        printf("Docker container started TeddyCloud for testing, running smoke test.\r\n");
     }
 
     mutex_manager_init();

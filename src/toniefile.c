@@ -217,7 +217,7 @@ toniefile_t *toniefile_create(const char *fullPath, uint32_t audio_id, bool appe
     bool_t customTags = true;
     if (customTags)
     {
-        toniefile_comment_add(comment_data, &comment_data_pos, "teddyCloud");
+        toniefile_comment_add(comment_data, &comment_data_pos, "TeddyCloud");
 
         int comments = 2;
         osMemcpy(&comment_data[comment_data_pos], &comments, sizeof(uint32_t));

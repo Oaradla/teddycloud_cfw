@@ -509,7 +509,7 @@ size_t cfw_esp32_replace_string(uint8_t *data, size_t size, const char *from, co
     }
     for (size_t i = 0; i + fromLength <= size; i++)
     {
-        /* the end of a string, as teddyCloud's own host patch matches it (a URL keeps its scheme) */
+        /* the end of a string, as TeddyCloud's own host patch matches it (a URL keeps its scheme) */
         if (memcmp(&data[i], from, fromLength) == 0)
         {
             memset(&data[i], 0, fromLength);

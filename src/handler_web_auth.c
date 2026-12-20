@@ -529,7 +529,7 @@ static bool save_users_unlocked(void)
         cJSON *entry = cJSON_CreateObject();
         cJSON_AddStringToObject(entry, "username", u->username);
         cJSON_AddStringToObject(entry, "password", u->hash);
-        /* an older teddyCloud reads salt/hash: empty ones make it refuse the login instead of turning it off */
+        /* an older TeddyCloud reads salt/hash: empty ones make it refuse the login instead of turning it off */
         cJSON_AddStringToObject(entry, "salt", "");
         cJSON_AddStringToObject(entry, "hash", "");
         cJSON_AddStringToObject(entry, "level", acl_level_name(u->level));

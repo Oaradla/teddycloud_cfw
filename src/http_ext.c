@@ -215,7 +215,7 @@ size_t httpExtFormatResponseHeader(HttpConnection *connection, char *p)
             p += osSprintf(p, "X-Frame-Options: SAMEORIGIN\r\n");
             embedders = "";
         }
-        /* files of the users (library, content, pictures) never run as a page of teddyCloud */
+        /* files of the users (library, content, pictures) never run as a page of TeddyCloud */
         const char *uri = connection->request.uri;
         bool sandbox = !osStrncmp(uri, "/content/", 9) || !osStrncmp(uri, "/custom_img/", 12);
         p += osSprintf(p, "Content-Security-Policy: frame-ancestors 'self'%s%s%s\r\n", embedders[0] ? " " : "", embedders, sandbox ? "; sandbox" : "");

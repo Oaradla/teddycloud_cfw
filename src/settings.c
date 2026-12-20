@@ -180,7 +180,7 @@ static void option_map_init(uint8_t settingsId)
     OPTION_STRING("core.server.bind_ip", &settings->core.bind_ip, "", "Bind IP", "ip for binding the http ports to", LEVEL_EXPERT)
 
     OPTION_TREE_DESC("core", "HTTP server", LEVEL_BASIC)
-    OPTION_STRING("core.host_url", &settings->core.host_url, "http://localhost", "Host URL", "URL to teddyCloud server", LEVEL_BASIC)
+    OPTION_STRING("core.host_url", &settings->core.host_url, "http://localhost", "Host URL", "URL to TeddyCloud server", LEVEL_BASIC)
     OPTION_STRING("core.certdir", &settings->core.certdir, "certs/client", "Cert dir", "Directory to upload genuine client certificates", LEVEL_EXPERT)
     OPTION_INTERNAL_STRING("core.configdir", &settings->core.configdir, CONFIG_BASE_PATH, "Configuration dir", LEVEL_EXPERT)
     OPTION_STRING("core.contentdir", &settings->core.contentdir, "default", "Content dir", "Directory for placing cloud content", LEVEL_DETAIL)
@@ -257,14 +257,14 @@ static void option_map_init(uint8_t settingsId)
     OPTION_BOOL("core.track_pos_taf_validation", &settings->core.track_pos_taf_validation, TRUE, "Track position error TAF validation", "Validate TAFs when track position error occurs by checking the audio length and the SHA1 hash. (may be slow, as file needs to be fully read!)", LEVEL_DETAIL)
 
     OPTION_TREE_DESC("security_mit", "Security mitigation", LEVEL_EXPERT)
-    OPTION_BOOL("security_mit.warnAccess", &settings->security_mit.warnAccess, TRUE, "Warning on unwanted access", "If teddyCloud detects unusal access, warn on frontend until restart. (See on*)", LEVEL_EXPERT)
-    OPTION_BOOL("security_mit.lockAccess", &settings->security_mit.lockAccess, TRUE, "Lock on unwanted access", "If teddyCloud detects a unusal access, lock frontend until restart. (See on*)", LEVEL_EXPERT)
+    OPTION_BOOL("security_mit.warnAccess", &settings->security_mit.warnAccess, TRUE, "Warning on unwanted access", "If TeddyCloud detects unusal access, warn on frontend until restart. (See on*)", LEVEL_EXPERT)
+    OPTION_BOOL("security_mit.lockAccess", &settings->security_mit.lockAccess, TRUE, "Lock on unwanted access", "If TeddyCloud detects a unusal access, lock frontend until restart. (See on*)", LEVEL_EXPERT)
     OPTION_BOOL("security_mit.httpsOnly", &settings->security_mit.httpsOnly, FALSE, "On HTTPS only", "Lock/Warn on HTTPS port only.", LEVEL_EXPERT)
     OPTION_BOOL("security_mit.onBlacklistDomain", &settings->security_mit.onBlacklistDomain, TRUE, "Detect blacklist domains", "Lock/Warn, if domain is known to be public.", LEVEL_EXPERT)
     OPTION_BOOL("security_mit.onCrawler", &settings->security_mit.onCrawler, TRUE, "Detect crawlers", "Lock/Warn, if crawler is detected (User-Agent).", LEVEL_EXPERT)
     // OPTION_BOOL("security_mit.onExternal", &settings->security_mit.onExternal, TRUE, "Detect external access", "Lock/Warn, if external access is detected.", LEVEL_EXPERT)
     OPTION_BOOL("security_mit.onRobotsTxt", &settings->security_mit.onRobotsTxt, TRUE, "Detect robots.txt", "Lock/Warn, if robots.txt is accessed.", LEVEL_EXPERT)
-    OPTION_BOOL("security_mit.hardLock", &settings->security_mit.hardLock, FALSE, "Disable teddyCloud", "Disable teddyCloud due to ignored security warnings.", LEVEL_SECRET)
+    OPTION_BOOL("security_mit.hardLock", &settings->security_mit.hardLock, FALSE, "Disable TeddyCloud", "Disable TeddyCloud due to ignored security warnings.", LEVEL_SECRET)
 
     OPTION_TREE_DESC("internal", "Internal", LEVEL_NONE)
     OPTION_INTERNAL_STRING("internal.server.ca", &settings->internal.server.ca, "", "CA certificate data", LEVEL_SECRET)
@@ -409,7 +409,7 @@ static void option_map_init(uint8_t settingsId)
     OPTION_BOOL("frontend.ignore_web_version_mismatch", &settings->frontend.ignore_web_version_mismatch, FALSE, "Ignore web version mismatch", "Ignore web version mismatch and don't show the mismatch warning", LEVEL_EXPERT)
     OPTION_BOOL("frontend.confirm_audioplayer_close", &settings->frontend.confirm_audioplayer_close, TRUE, "Confirm audioplayer close", "Confirm dialog when closing the audioplayer during active playback", LEVEL_BASIC)
     OPTION_BOOL("frontend.check_cc3200_cfw", &settings->frontend.check_cc3200_cfw, FALSE, "Check for CFW on CC3200 box", "Enable detection of CFW on CC3200 boxes to link MAC addresses to IPs.", LEVEL_DETAIL)
-    OPTION_ENUM("frontend.default_ui", &settings->frontend.default_ui, 0, 1, "Default web interface", "What the address of teddyCloud opens: the classic web interface, or web2 (the new one, under /web/v2/) when it is installed", "0=Classic|1=web2", LEVEL_BASIC)
+    OPTION_ENUM("frontend.default_ui", &settings->frontend.default_ui, 0, 1, "Default web interface", "What the address of TeddyCloud opens: the classic web interface, or web2 (the new one, under /web/v2/) when it is installed", "0=Classic|1=web2", LEVEL_BASIC)
     OPTION_BOOL("frontend.web_auth_enabled", &settings->frontend.web_auth_enabled, FALSE, "Web UI login", "Require a login for the web interface. Manage users in the web UI. Disabled by default. Set TEDDYCLOUD_WEB_AUTH_DISABLE=1 to bypass.", LEVEL_BASIC)
 
     OPTION_TREE_DESC("web_auth", "Web login security", LEVEL_DETAIL)
@@ -425,7 +425,7 @@ static void option_map_init(uint8_t settingsId)
     OPTION_BOOL("web_auth.remote_https_only", &settings->web_auth.remote_https_only, FALSE, "HTTPS only from outside", "Reject plain HTTP to the web UI from addresses outside the local networks (direct TLS or a trusted proxy with X-Forwarded-Proto: https).", LEVEL_DETAIL)
     OPTION_STRING("web_auth.allow_networks", &settings->web_auth.allow_networks, "", "Allowed networks", "Additional networks (e.g. a VPN) that may reach the web UI when access from outside is disabled.", LEVEL_EXPERT)
     OPTION_STRING("web_auth.deny_networks", &settings->web_auth.deny_networks, "", "Blocked networks", "Addresses or networks that may never reach the web UI.", LEVEL_EXPERT)
-    OPTION_STRING("web_auth.frame_ancestors", &settings->web_auth.frame_ancestors, "", "Allowed embedding pages", "Origins (e.g. https://ha.example.org) that may show the web UI in a frame, separated by spaces. Empty: only teddyCloud itself.", LEVEL_EXPERT)
+    OPTION_STRING("web_auth.frame_ancestors", &settings->web_auth.frame_ancestors, "", "Allowed embedding pages", "Origins (e.g. https://ha.example.org) that may show the web UI in a frame, separated by spaces. Empty: only TeddyCloud itself.", LEVEL_EXPERT)
 
     OPTION_TREE_DESC("toniebox", "Toniebox", LEVEL_BASIC)
     OPTION_BOOL("toniebox.api_access", &settings->toniebox.api_access, TRUE, "API access", "Grant access to the API (default value for new boxes)", LEVEL_EXPERT)
@@ -443,7 +443,7 @@ static void option_map_init(uint8_t settingsId)
     OPTION_UNSIGNED("toniebox.field6", &settings->toniebox.field6, 1, 0, UINT32_MAX, "Field 6", "Unknown Toniebox setting, default 1", LEVEL_EXPERT)
 
     OPTION_TREE_DESC("cfw", "Custom firmware", LEVEL_BASIC)
-    OPTION_BOOL("cfw.enabled", &settings->cfw.enabled, FALSE, "CFW support", "Serve boxes with the custom firmware: hello, settings files, remote control, firmware updates and the CFW web API. Off: teddyCloud behaves as without CFW support, except that the requests only the custom firmware sends (setup page, update check of the ESP32 custom firmware) are still answered here and never passed on to the cloud", LEVEL_DETAIL)
+    OPTION_BOOL("cfw.enabled", &settings->cfw.enabled, FALSE, "CFW support", "Serve boxes with the custom firmware: hello, settings files, remote control, firmware updates and the CFW web API. Off: TeddyCloud behaves as without CFW support, except that the requests only the custom firmware sends (setup page, update check of the ESP32 custom firmware) are still answered here and never passed on to the cloud", LEVEL_DETAIL)
     OPTION_BOOL("cfw.settings_sync", &settings->cfw.settings_sync, TRUE, "Sync tag and box settings", "Send tonie profiles, event tags and box settings to the box and take over changes made on the box", LEVEL_DETAIL)
     OPTION_BOOL("cfw.remote_control", &settings->cfw.remote_control, TRUE, "Remote control", "Allow remote commands to the box over its log connection", LEVEL_DETAIL)
     OPTION_BOOL("cfw.show_tag_settings", &settings->cfw.show_tag_settings, FALSE, "Show CFW tonie settings", "Show the settings of the custom firmware (profile, event tag) when editing a tonie. Switched on once when the first box with the custom firmware connects", LEVEL_BASIC)
@@ -511,7 +511,7 @@ static void option_map_init(uint8_t settingsId)
     OPTION_STRING("mqtt_server.cert.key", &settings->mqtt_server.cert_key, "certs/server_tb2/ici.key", "Server key", "Path to server key file (PEM format)", LEVEL_DETAIL)
 
     OPTION_TREE_DESC("hass", "Home Assistant", LEVEL_DETAIL)
-    OPTION_STRING("hass.name", &settings->hass.name, "teddyCloud - Server", "Home Assistant name", "Home Assistant name", LEVEL_DETAIL)
+    OPTION_STRING("hass.name", &settings->hass.name, "TeddyCloud - Server", "Home Assistant name", "Home Assistant name", LEVEL_DETAIL)
     OPTION_STRING("hass.id", &settings->hass.id, "teddyCloud_Server", "Unique ID", "Unique ID to identify this device", LEVEL_DETAIL)
 
     OPTION_TREE_DESC("tonie_json", "Tonie JSON", LEVEL_DETAIL)
@@ -655,7 +655,7 @@ settings_t *get_settings_cn(const char *commonName)
             if (!Settings_Overlay[i].internal.config_used)
             {
                 char *boxId = settings_sanitize_box_id((const char *)commonName);
-                char *boxPrefix = "teddyCloud Box ";
+                char *boxPrefix = "TeddyCloud Box ";
                 char *boxName = custom_asprintf("%s%s", boxPrefix, commonName);
 
                 settings_set_string_id("commonName", boxId, i);

@@ -252,7 +252,7 @@ static bool host_valid(const char *host)
     return length > 0 && length <= 64;
 }
 
-/* teddyCloud's patches of an original image (length bytes, without digest text), as its ESP32 flash tool makes
+/* TeddyCloud's patches of an original image (length bytes, without digest text), as its ESP32 flash tool makes
    them: the server hosts and the port; checksum and hash fixed; a description into image->patches */
 static bool esp32_patch(uint8_t *data, size_t length, const cfw_esp32_patch_t *patch, cfw_image_t *image, char *message, size_t messageSize)
 {
@@ -1429,7 +1429,7 @@ static error_t github_get(const char *host, const char *uri, void (*body)(void *
         return ERROR_UNKNOWN_CA;
     }
     cbr_ctx_t ctx = {0};
-    ctx.user_agent = "teddyCloud";
+    ctx.user_agent = "TeddyCloud";
     ctx.customData = data;
     ctx.trusted_ca = ca;
     req_cbr_t cbr = {.ctx = &ctx, .body = body};

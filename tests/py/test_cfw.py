@@ -848,6 +848,52 @@ def test_stream_of_a_url_ends_with_an_end_of_stream_page(box, box_id, start):
         reset_setting("encode.ffmpeg_stream_buffer_ms")
 
 
+def test_stream_of_a_url_keeps_its_start_with_the_sweep_on(box, box_id, start):
+    """the source of a URL the remote control plays sends its start at once, as Music Assistant does: with
+    the sweep of a webradio's prebuffer on, that start is still in the stream"""
+    audio = io.BytesIO()
+    with wave.open(audio, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(48000)
+        w.writeframes(os.urandom(48000 * 2 * 3))
+
+    class Source(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(len(audio.getvalue())))
+            self.end_headers()
+            self.wfile.write(audio.getvalue())
+
+        def log_message(self, *args):
+            pass
+
+    source = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Source)
+    threading.Thread(target=source.serve_forever, daemon=True).start()
+    set_setting("encode.ffmpeg_sweep_startup_buffer", True)
+    set_setting("encode.ffmpeg_stream_buffer_ms", 0)
+    sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL, **start.next()), keep_open=True)
+    try:
+        url = f"http://127.0.0.1:{source.server_address[1]}/track.wav"
+        status, text = api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "url": url})
+        assert status == 200, text
+        ruid = json.loads(text)["ruid"].upper()
+        status, body = kept_connection_request(box, f"/v1/content/{ruid}")
+        assert status == 200
+        last = body[-4096:]
+        pos = 0
+        while last.find(b"OggS", pos + 1) != -1:
+            pos = last.find(b"OggS", pos + 1)
+        granule = struct.unpack("<q", last[pos + 6:pos + 14])[0]
+        assert granule >= int(2.5 * 48000), granule
+    finally:
+        sock.close()
+        source.shutdown()
+        reset_setting("encode.ffmpeg_sweep_startup_buffer")
+        reset_setting("encode.ffmpeg_stream_buffer_ms")
+
+
 def test_purge_deletes_stream_tonies_no_box_played_last(box, box_id, start):
     """the purge deletes a stream tonie whose deletion at the next play was missed, an empty leftover, and the
     virtual tonies of library files that are gone or have another audio id; the stream tonie the box played

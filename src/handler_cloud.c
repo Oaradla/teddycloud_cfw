@@ -737,7 +737,10 @@ error_t handleCloudContentExt(HttpConnection *connection, const char_t *uri, con
 
         ffmpeg_stream_ctx_t ffmpeg_ctx;
         ffmpeg_ctx.append = (connection->request.Range.start != 0);
-        ffmpeg_ctx.sweep = client_ctx->settings->encode.ffmpeg_sweep_startup_buffer;
+        /* the stream of a URL the remote control plays starts at the start of a track, and the burst of its
+         * start is the track rather than the prebuffer of a webradio */
+        bool sweep = client_ctx->settings->encode.ffmpeg_sweep_startup_buffer && !cfw_is_virtual_ruid(ruid);
+        ffmpeg_ctx.sweep = sweep;
         ffmpeg_ctx.source = tonieInfo->json._source_resolved;
         ffmpeg_ctx.skip_seconds = tonieInfo->json.skip_seconds;
         ffmpeg_ctx.targetFile = tonieInfo->json._streamFile;
@@ -791,7 +794,7 @@ error_t handleCloudContentExt(HttpConnection *connection, const char_t *uri, con
         }
         if (stream_ctx->error == NO_ERROR)
         {
-            if (!force_restart && client_ctx->settings->encode.ffmpeg_sweep_startup_buffer)
+            if (!force_restart && sweep)
             {
                 osDelayTask(client_ctx->settings->encode.ffmpeg_sweep_delay_ms);
             }

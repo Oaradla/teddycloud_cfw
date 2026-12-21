@@ -649,3 +649,23 @@ def test_files_hold_no_secrets_in_clear():
         assert c.cookie not in f.read()
     for path in (users_file, sessions_file, os.path.join(config, "web_auth.key")):
         assert stat.S_IMODE(os.stat(path).st_mode) == 0o600, path
+
+
+def test_refused_request_does_not_spoil_the_next_on_the_connection():
+    """a request refused before its body is read, as a setting that needs the password again:
+    the next request on the same connection, the confirmation, is not read from that body"""
+    a = admin()
+    assert a.post("/api/auth/users/create", {"username": "kauser", "password": "Ka-User-Password-1"})[0] == 200
+    user = Client()
+    assert user.login("kauser", "Ka-User-Password-1")[0] == 200
+    conn = http.client.HTTPConnection(HOST, PORT, timeout=10)
+    try:
+        headers = {"Cookie": "tc_web_session=" + user.cookie, "Sec-Fetch-Site": "same-origin", "Content-Type": "text/plain"}
+        conn.request("POST", "/api/settings/set/core.allowOrigin", body="true", headers=headers)
+        response = conn.getresponse()
+        assert response.status == 403
+        response.read()
+        conn.request("GET", "/api/auth/status", headers=headers)
+        assert conn.getresponse().status == 200
+    finally:
+        conn.close()

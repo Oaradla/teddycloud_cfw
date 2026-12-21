@@ -145,6 +145,44 @@ def test_api_needs_login():
     assert Client().get("/web/")[0] == 200
 
 
+def test_pictures_for_home_assistant_need_no_login():
+    """the pictures MQTT names for Home Assistant, which has no session: the cache and the
+    fallback pictures, for GET only; the cache statistics and custom pictures still need a login"""
+    visitor = Client()
+    assert visitor.get("/cache/0000000000000000000000000000000000000000000000000000000000000000.png")[0] == 404
+    # the sandbox has no web files, so a picture that passes is not found rather than refused
+    for picture in ("/img_custom.png", "/img_unknown.png", "/img_empty.png"):
+        assert visitor.get(picture)[0] == 404, picture
+    assert visitor.get("/cache/stats.html")[0] == 401
+    assert visitor.post("/cache/0000.png", {})[0] == 401
+    assert visitor.get("/custom_img/x.png")[0] == 401
+    assert visitor.get("/img_cfw_event.png")[0] == 401
+
+
+def test_custom_picture_through_the_cache_needs_no_login():
+    """the cache name of a custom tonie's picture, which MQTT sends: served without a login, while
+    the picture under /custom_img/ still needs one"""
+    a = admin()
+    www = a.get("/api/settings/get/internal.wwwdirfull")[1]["_text"].strip()
+    os.makedirs(os.path.join(www, "custom_img"), exist_ok=True)
+    picture = b"\x89PNG\r\n\x1a\n" + os.urandom(64)
+    with open(os.path.join(www, "custom_img", "ha_test.png"), "wb") as f:
+        f.write(picture)
+    set_setting(a, "tonie_json.cache_images", True)
+    entry = {"model": "HA_TEST", "series": "HA", "audio_id": [998877], "hash": ["%040x" % 998877],
+             "title": "HA", "tracks": ["one"], "pic": "/custom_img/ha_test.png"}
+    status, _, _ = a.request("POST", "/api/toniesCustomJsonUpsert", json.dumps([entry]), raw=True,
+                             headers={"Content-Type": "application/json"})
+    assert status == 200
+    assert a.get("/api/toniesJsonReload")[0] == 200
+    cached = "/cache/%s.png" % hashlib.sha256(b"/custom_img/ha_test.png").hexdigest().upper()
+    visitor = Client()
+    status, payload, headers = visitor.get(cached)
+    assert status == 200 and headers.get("content-length") == str(len(picture)), (status, headers)
+    assert visitor.get("/custom_img/ha_test.png")[0] == 401
+    set_setting(a, "tonie_json.cache_images", False)
+
+
 def test_status_tells_visitors_nothing_about_the_users():
     data = Client().get("/api/auth/status")[1]
     assert data["enabled"] is True and "userCount" not in data

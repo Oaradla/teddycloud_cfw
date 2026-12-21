@@ -1530,6 +1530,13 @@ static const char *const public_api[] = {
     "/api/auth/refresh-token",
     NULL};
 
+/* the pictures of the content MQTT reports when no cached picture fits */
+static const char *const mqtt_pictures[] = {
+    "/img_custom.png",
+    "/img_unknown.png",
+    "/img_empty.png",
+    NULL};
+
 /* what a login may do that still has to change its password */
 static const char *const password_change_api[] = {
     "/api/auth/users/updatePassword",
@@ -1555,7 +1562,6 @@ static bool in_list(const char *const *list, const char_t *uri)
 
 bool web_auth_is_public_request(const char_t *uri, const char_t *method)
 {
-    (void)method;
     if (uri == NULL)
     {
         return false;
@@ -1571,6 +1577,12 @@ bool web_auth_is_public_request(const char_t *uri, const char_t *method)
         return true;
     }
     if (!osStrncmp(uri, "/web", 4) && (uri[4] == '\0' || uri[4] == '/'))
+    {
+        return true;
+    }
+    /* the pictures MQTT names for Home Assistant, which fetches them without a session */
+    if (method != NULL && !osStrcasecmp(method, "GET") &&
+        ((!osStrncmp(uri, "/cache/", 7) && osStrcmp(uri, "/cache/stats.html") != 0) || in_list(mqtt_pictures, uri)))
     {
         return true;
     }

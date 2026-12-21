@@ -28,6 +28,7 @@
 #define CFW_CMD_PREV 69
 #define CFW_CMD_VOLUME 70
 #define CFW_CMD_PLAY 71
+#define CFW_CMD_STATUS 72
 #define CFW_CMD_UPDATE_CHECK 73
 #define CFW_CMD_POSITION 74
 

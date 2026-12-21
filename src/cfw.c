@@ -1604,6 +1604,12 @@ void cfw_rtnl_record(client_ctx_t *client_ctx, const TonieRtnlLog2 *log2)
             box->helloSequence = log2->sequence;
             box->helloTime = time(NULL);
             box->isCfw = true;
+            /* the box reports changes of its status only after a remote command on this log connection:
+               asking for the status starts that, for the MQTT entities and the status of the box */
+            if (cfw_enabled(settings) && settings->cfw.remote_control && (box->capabilities & CFW_CAP_REMOTE))
+            {
+                cfw_remote_queue(box, CFW_CMD_STATUS, NULL, 0);
+            }
             time_t start = box->helloTime - (time_t)(log2->uptime / 1000);
             known_forget_before(box, start > box->answerTime ? start : box->answerTime);
             cfw_box_save(box);

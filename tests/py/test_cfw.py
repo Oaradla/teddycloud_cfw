@@ -554,6 +554,29 @@ def test_remote_command_reaches_the_box(box, box_id, start):
         sock.close()
 
 
+def test_hello_asks_for_the_status(box, box_id, start):
+    """a box reports changes of its status only after a remote command on its log connection: each hello
+    gets the status command, so the status and the MQTT entities follow the box without other commands"""
+    for _ in range(2):
+        sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL, **start.next()), keep_open=True)
+        try:
+            reader = cfw.FrameReader(sock)
+            frames = []
+            wait_until(lambda: frames.extend(reader.frames(0.5)) or [(1, 72)] in frames, timeout=10)
+        finally:
+            sock.close()
+    set_setting("cfw.remote_control", False, box_id)
+    try:
+        sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL, **start.next()), keep_open=True)
+        try:
+            frames = cfw.FrameReader(sock).frames(2)
+            assert [(1, 72)] not in frames
+        finally:
+            sock.close()
+    finally:
+        reset_setting("cfw.remote_control", box_id)
+
+
 def test_remote_control_through_mqtt(box, box_id, start):
     # Home Assistant: buttons, volume and play tag on the MQTT device of the box, and its state
     broker = MqttBroker()

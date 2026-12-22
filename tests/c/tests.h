@@ -56,5 +56,8 @@ void test_cfw_battery_model_start(void);
 void test_zip_write_stored(void);
 void test_error_text(void);
 void test_log_lock(void);
+void test_stream_buffer_header_and_ring(void);
+void test_stream_buffer_writer_stops(void);
+void test_stream_buffer_concurrent(void);
 void test_range_ext(void);
 void test_os_task_ends_without_its_stack(void);

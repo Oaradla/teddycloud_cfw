@@ -24,6 +24,9 @@ bool_t cfw_rtnl_idle(HttpConnection *connection);
 bool cfw_tag_is_event(settings_t *settings, uint64_t ruid);
 bool cfw_tag_is_event_ruid(settings_t *settings, const char *ruid);
 bool cfw_is_virtual_ruid(const char *ruid);
+/* the CFW is enabled for the box and the box keeps a stream in RAM (capability bit 15): only such a box gets
+   content with Cache-Control: no-store, which it never writes to its card */
+bool cfw_box_ram_stream(settings_t *settings);
 /* TeddyCloud has a content entry for the RUID; asking does not create one */
 bool cfw_content_known(const char *ruid, settings_t *settings);
 bool cfw_event_content(HttpConnection *connection, const char_t *uri, client_ctx_t *client_ctx, const char *ruid, error_t *result);

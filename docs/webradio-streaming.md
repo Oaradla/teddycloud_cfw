@@ -20,6 +20,39 @@ the current file size, so the box keeps downloading as the file grows. When the
 box reports playback stop over RTNL, `stream_ctx.active` is cleared, ffmpeg is
 stopped and the file is closed. One stream can be active per box.
 
+## Streams kept in RAM
+
+Some sources forbid keeping their audio on a disk. The stream tonies the remote
+control of a box plays with a URL (virtual tonies, RUID ending in `76697274`)
+are therefore always kept in RAM only, whatever the settings; with
+`encode.stream_in_ram` every other stream is kept in RAM as well.
+`stream_ram.c` serves them, `stream_buffer.c` holds them. All of this is a
+part of the custom firmware support and works only while `cfw.enabled` is on
+(globally and for the box); without it every stream goes into its file as
+before.
+
+- The encoder writes into a ring buffer of the box (`encode.stream_ram_size`,
+  default 4 MB) instead of `<content>.stream`, with the TAF header block kept
+  beside it. Nothing of the audio reaches the file system; the memory is
+  cleared when it is freed.
+- When the ring is full the encoder waits for the box, and the source waits
+  with it, so the encoder runs at most the size of the ring ahead of the box.
+  The ring keeps 512 KB before the position sent last.
+- A broken connection does not stop the encoder. The box continues with a
+  Range request within the ring; a position no longer in it gets 416, and the
+  box starts again from the beginning. `encode.ffmpeg_stream_restart` does not
+  apply.
+- The encoder stops when the box reports that its playback stopped, at the
+  box's next stream, at the stop command, or when no connection was attached
+  for 5 minutes. A box that pauses keeps its connection attached.
+- A box with the custom firmware that reports capability bit 15 (the ESP32
+  box) gets the answer with `Cache-Control: no-store`, plays the content from
+  RAM as well and never writes it to its SD card; `/api/cfw/boxes` and
+  `/api/cfw/status` show that box with `ramStream`. Any other box (a CC3200
+  box, the original firmware) gets the answer without it and stores the
+  content on its card as usual, so content that must stay off every disk is
+  sent only to a box with `ramStream`.
+
 ## Why playback is not live
 
 The box downloads content to its SD card and plays it from the beginning, and
@@ -49,6 +82,8 @@ All of these live under `encode` and are expert level.
 | `ffmpeg_stream_buffer_ms` | `2000` | How long to keep encoding before the response starts, so the box has something to read. |
 | `ffmpeg_stream_restart` | `false` | Force a returning box to start over instead of replaying its cached prefix. |
 | `stream_max_size` | `251658239` | Announced content length, about 240 MB or 6 h. Must not be a multiple of 4096. |
+| `stream_in_ram` | `false` | Keep every stream in RAM (see above); the stream tonies of the remote control always are. |
+| `stream_ram_size` | `4194304` | RAM per box for a stream kept in RAM, rounded down to 4096. |
 
 Sweeping is worth understanding before changing it, because it costs twice.
 Besides the explicit `ffmpeg_sweep_delay_ms` wait, discarding the burst leaves the

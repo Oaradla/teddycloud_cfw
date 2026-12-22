@@ -15,6 +15,8 @@
 #include "handler.h"
 #include "tonie_audio_playlist.h"
 #include "toniefile.h"
+#include "stream_ram.h"
+#include "toniebox_state.h"
 
 #define CFW_BODY_MAX 8192
 
@@ -358,6 +360,8 @@ error_t handleApiCfwBoxes(HttpConnection *connection, const char_t *uri, const c
         cJSON_AddNumberToObject(entry, "rolledBackTime", (double)box.rolledBackTime);
         cJSON_AddNumberToObject(entry, "helloTime", (double)box.helloTime);
         cJSON_AddBoolToObject(entry, "helloValid", box.helloValid);
+        /* the stream of a URL the box plays stays out of every file: TeddyCloud keeps it in RAM, the box too */
+        cJSON_AddBoolToObject(entry, "ramStream", cfw_enabled(settings) && box.helloValid && (box.capabilities & CFW_CAP_RAM_STREAM));
         cJSON_AddBoolToObject(entry, "online", online);
         cJSON_AddNumberToObject(entry, "lastOfferedBuild", box.offeredBuild);
         cJSON_AddNumberToObject(entry, "lastOfferTime", (double)box.offerTime);
@@ -1010,22 +1014,45 @@ static void add_content(HttpConnection *connection, settings_t *settings, cJSON 
     freeTonieInfo(info);
     cJSON *position = cJSON_GetObjectItemCaseSensitive(status, "position");
     /* the position counts the blocks read, the header block of the TAF included */
-    FsFile *file = (path != NULL && cJSON_IsNumber(position) && position->valuedouble >= 2) ? fsOpenFile(path, FS_FILE_MODE_READ) : NULL;
-    osFreeMem(path);
-    if (file == NULL)
+    if (!cJSON_IsNumber(position) || position->valuedouble < 2)
     {
+        osFreeMem(path);
         return;
     }
+    uint32_t offset = ((uint32_t)position->valuedouble - 1) * TONIEFILE_FRAME_SIZE;
     uint8_t *block = osAllocMem(TONIEFILE_FRAME_SIZE);
+    if (block == NULL)
+    {
+        osFreeMem(path);
+        return;
+    }
     size_t length = 0;
+    /* a stream kept in RAM has no file: the block the box read is still in its buffer */
+    uint8_t overlay = settings->internal.overlayNumber;
+    if (overlay > 0 && overlay < MAX_OVERLAYS &&
+        stream_ram_peek(&get_toniebox_state_id(overlay)->box.stream_ctx, ruid, offset, block, TONIEFILE_FRAME_SIZE))
+    {
+        length = TONIEFILE_FRAME_SIZE;
+    }
+    else
+    {
+        FsFile *file = path != NULL ? fsOpenFile(path, FS_FILE_MODE_READ) : NULL;
+        if (file != NULL)
+        {
+            if (fsSeekFile(file, (int_t)offset, FS_SEEK_SET) != NO_ERROR || fsReadFile(file, block, TONIEFILE_FRAME_SIZE, &length) != NO_ERROR)
+            {
+                length = 0;
+            }
+            fsCloseFile(file);
+        }
+    }
+    osFreeMem(path);
     uint64_t granule;
-    if (block != NULL && fsSeekFile(file, (int_t)((uint32_t)position->valuedouble - 1) * TONIEFILE_FRAME_SIZE, FS_SEEK_SET) == NO_ERROR &&
-        fsReadFile(file, block, TONIEFILE_FRAME_SIZE, &length) == NO_ERROR && cfw_taf_block_granule(block, length, &granule))
+    if (length > 0 && cfw_taf_block_granule(block, length, &granule))
     {
         cJSON_AddNumberToObject(status, "seconds", (double)granule / 48000.0);
     }
     osFreeMem(block);
-    fsCloseFile(file);
 }
 
 error_t handleApiCfwStatus(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)
@@ -1048,6 +1075,7 @@ error_t handleApiCfwStatus(HttpConnection *connection, const char_t *uri, const 
         cJSON_AddBoolToObject(json, "online", cfw_box_online(box));
         cJSON_AddNumberToObject(json, "capabilities", box->capabilities);
         cJSON_AddBoolToObject(json, "remote", box->helloValid && (box->capabilities & CFW_CAP_REMOTE) && cfw_enabled(settings) && settings->cfw.remote_control);
+        cJSON_AddBoolToObject(json, "ramStream", cfw_enabled(settings) && box->helloValid && (box->capabilities & CFW_CAP_RAM_STREAM));
         cJSON_AddNumberToObject(json, "queued", box->queueCount);
         if (box->statusValid)
         {

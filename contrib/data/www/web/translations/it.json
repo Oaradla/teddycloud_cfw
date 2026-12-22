@@ -1999,6 +1999,14 @@
                 "label": "Dimensione massima file stream",
                 "description": "Il box può creare per ogni stream un file vuoto di questa dimensione. Quindi, se usi 10 Tonie in streaming, il box può occupare 10*240MB. L'unico svantaggio è che il box si ferma quando il file è pieno e dovrai riposizionare il tag sul box. Non deve essere un multiplo di 4096. Predefinito: 251.658.239, cioè 240MB, circa 6 ore."
             },
+            "encode_stream_in_ram": {
+                "label": "Tutti gli stream in RAM",
+                "description": "Tenere lo stream di ogni Tonie in streaming in RAM invece che in un file nella cartella dei contenuti. Gli stream dei Tonie virtuali (quelli che il telecomando di un box riproduce) restano sempre solo in RAM, anche con questa opzione disattivata. Solo con il supporto CFW attivo (cfw.enabled); senza, ogni stream va nel suo file."
+            },
+            "encode_stream_ram_size": {
+                "label": "RAM stream per box",
+                "description": "Byte di RAM che lo stream di un box tenuto in RAM può occupare: l'encoder lavora fino a questa distanza in anticipo sul box, e un box la cui connessione si è interrotta può riprendere al suo interno. Arrotondato per difetto a un multiplo di 4096. Predefinito: 4 MB, circa 5 minuti a 96 kbit/s. Solo con il supporto CFW attivo."
+            },
             "encode_use_frontend": {
                 "label": "Codifica nel browser",
                 "description": "Usa la codifica lato browser invece di quella lato server (richiede un browser moderno con supporto WebAssembly)"

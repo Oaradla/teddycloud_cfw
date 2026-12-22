@@ -39,6 +39,7 @@ pytestmark = pytest.mark.skipif(not SANDBOX or not HTTPS_API_PORT, reason="needs
 
 BUILD = 1791210720  # 2026-10-05 14:32:00 UTC
 CAPS_ALL = 0x1FFF
+CAP_RAM_STREAM = 1 << 15
 CAPS_WITHOUT_EXTENSIONS = CAPS_ALL & ~(1 << 9)
 FIGURE_UID = 0xE0040350DEADBEEF
 FIGURE_RUID = "EFBEADDE500304E0"  # the same UID in content path order
@@ -835,17 +836,127 @@ def test_stream_of_a_url_ends_with_an_end_of_stream_page(box, box_id, start):
         assert flags[-1] & 0x04 and not any(f & 0x04 for f in flags[:-1])
         assert ogg_pages(body[-4096:])[-1] & 0x04
 
-        status, _, rest = box.request("GET", f"/v1/content/{ruid}", headers={"Range": "bytes=8192-"})
+        status, headers, rest = box.request("GET", f"/v1/content/{ruid}", headers={"Range": "bytes=8192-"})
         assert status == 206
         assert rest == body[8192:]
+        # a box without capability bit 15 would write it to its card: not told not to store it
+        assert "Cache-Control" not in headers
         status, _, _ = box.request("GET", f"/v1/content/{ruid}", headers={"Range": f"bytes={len(body)}-"})
         assert status == 416
         assert len(fetches) == 1
+        # kept in RAM only: no stream file in the content folder
+        assert not os.path.exists(stream_file(ruid))
     finally:
         sock.close()
         source.shutdown()
         reset_setting("encode.ffmpeg_sweep_startup_buffer")
         reset_setting("encode.ffmpeg_stream_buffer_ms")
+
+
+def stream_file(ruid):
+    """the path of the stream file a stream tonie had in the content folder"""
+    return os.path.join(SANDBOX, "data", "content", "default", ruid[:8].upper(), ruid[8:].upper() + ".stream")
+
+
+def partial_request(box, path, length, headers=None):
+    """a content request whose connection the box drops after length bytes of the body; returns (status, headers, body)"""
+    sock = box.connect()
+    sock.settimeout(30)
+    head = f"GET {path} HTTP/1.1\r\nHost: {box.host}\r\nUser-Agent: {box.user_agent}\r\n"
+    head += "".join(f"{k}: {v}\r\n" for k, v in {**box.headers, **(headers or {})}.items())
+    sock.sendall((head + "\r\n").encode())
+    data = b""
+    try:
+        while b"\r\n\r\n" not in data or len(data.partition(b"\r\n\r\n")[2]) < length:
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+    finally:
+        sock.close()
+    raw_head, _, body = data.partition(b"\r\n\r\n")
+    lines = raw_head.decode(errors="replace").split("\r\n")
+    return int(lines[0].split()[1]), dict(l.split(": ", 1) for l in lines[1:] if ": " in l), body[:length]
+
+
+def test_stream_of_a_url_continues_from_ram_after_a_broken_connection(box, box_id, start):
+    """a stream the remote control plays is kept in RAM only, also with encode.stream_in_ram off: a box whose
+    connection broke continues where it was, from the encoder that kept running, and nothing is written to the
+    content folder"""
+    audio = io.BytesIO()
+    with wave.open(audio, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(48000)
+        w.writeframes(os.urandom(48000 * 2 * 60))
+
+    class Source(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(len(audio.getvalue())))
+            self.end_headers()
+            try:
+                self.wfile.write(audio.getvalue())
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def log_message(self, *args):
+            pass
+
+    source = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Source)
+    threading.Thread(target=source.serve_forever, daemon=True).start()
+    set_setting("encode.ffmpeg_stream_buffer_ms", 0)
+    set_setting("encode.stream_in_ram", False)
+    sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL | CAP_RAM_STREAM, **start.next()), keep_open=True)
+    try:
+        url = f"http://127.0.0.1:{source.server_address[1]}/track.wav"
+        status, text = api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "url": url})
+        assert status == 200, text
+        ruid = json.loads(text)["ruid"].upper()
+        status, headers, first = partial_request(box, f"/v1/content/{ruid}", 40 * 4096)
+        assert status == 200 and headers.get("Cache-Control") == "no-store"
+        # a box takes as much as announced: without a length it loads nothing
+        assert int(headers["Content-Length"]) > 40 * 4096
+        assert len(first) == 40 * 4096
+        # the seconds played come from the block the box read, which is in RAM, not in a file
+        args = bytes.fromhex(ruid)
+        at_block_5 = struct.pack("<9I", 2, int.from_bytes(args[:4], "little"), int.from_bytes(args[4:], "little"), 0, 0, 5, 6 | (15 << 8), 0, 0)
+        box.rtnl(cfw.record(cfw.FUNC_STATUS, at_block_5, **start.next()))
+        wait_until(lambda: api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["status"].get("position") == 5)
+        assert api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["status"]["seconds"] == pytest.approx(ogg_granule(first[4 * 4096:5 * 4096]) / 48000)
+        time.sleep(1)
+        status, headers, rest = partial_request(box, f"/v1/content/{ruid}", 60 * 4096, {"Range": f"bytes={36 * 4096}-"})
+        assert status == 206 and headers.get("Cache-Control") == "no-store"
+        assert int(headers["Content-Length"]) > 60 * 4096
+        assert rest[:4 * 4096] == first[36 * 4096:]
+        assert len(rest) == 60 * 4096
+        flags = ogg_pages(rest)
+        assert flags and not any(f & 0x04 for f in flags)
+        assert not os.path.exists(stream_file(ruid))
+    finally:
+        sock.close()
+        source.shutdown()
+        reset_setting("encode.ffmpeg_stream_buffer_ms")
+        reset_setting("encode.stream_in_ram")
+
+
+def test_box_reports_whether_it_plays_streams_from_ram(box, box_id, start):
+    """a box with capability bit 15 plays content answered with no-store from RAM only: the status and the box
+    list say so, for a box without the bit not, nor for a box whose CFW is switched off"""
+    for caps, expected in ((CAPS_ALL, False), (CAPS_ALL | CAP_RAM_STREAM, True)):
+        box.rtnl(cfw.hello(BUILD, caps, **start.next()))
+        wait_until(lambda: api_json("GET", f"/api/cfw/status?overlay={box_id}")[1].get("capabilities") == caps)
+        assert api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["ramStream"] is expected
+        entry = next(b for b in api_json("GET", "/api/cfw/boxes")[1]["boxes"] if b["id"] == box_id)
+        assert entry["ramStream"] is expected
+    set_setting("cfw.enabled", False, overlay=box_id)
+    try:
+        assert api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["ramStream"] is False
+        entry = next(b for b in api_json("GET", "/api/cfw/boxes")[1]["boxes"] if b["id"] == box_id)
+        assert entry["ramStream"] is False
+    finally:
+        reset_setting("cfw.enabled", overlay=box_id)
 
 
 def test_stream_of_a_url_keeps_its_start_with_the_sweep_on(box, box_id, start):

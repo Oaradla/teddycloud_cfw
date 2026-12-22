@@ -51,7 +51,8 @@ HttpRangeResult httpExtResolveRange(const HttpRangeHeader *range, uint32_t size,
     char forwardedHost[128 + 1];
 
 #define HTTP_RESPONSE_PRIVATE_HEADER_FIELDS \
-    const char *contentRange;
+    const char *contentRange;               \
+    bool_t noStore; /* Cache-Control: no-store, the box must not keep it on its card */
 
 struct _HttpConnection;
 struct _HttpClientContext;

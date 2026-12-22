@@ -17,6 +17,7 @@
 #include "server_helpers.h"
 
 #include "toniefile.h"
+#include "stream_ram.h"
 #include "toniesJson.h"
 #include "tonie_audio_playlist.h"
 #include "libraryMeta.h"
@@ -729,8 +730,16 @@ error_t handleCloudContentExt(HttpConnection *connection, const char_t *uri, con
     uint8_t *token = connection->private.authentication_token;
 
     bool can_use_cloud = !(!client_ctx->settings->cloud.enabled || (api == V2_CONTENT && !client_ctx->settings->cloud.enableV2Content) || (tonieInfo->json.nocloud && !tonieInfo->json.cloud_override));
-    if (tonieInfo->json._source_type == CT_SOURCE_STREAM)
+    if (tonieInfo->json._source_type == CT_SOURCE_STREAM && stream_ram_wanted(client_ctx->settings, ruid))
     {
+        /* nothing of the audio in a file: a stream source may forbid keeping its audio on a disk */
+        error = stream_ram_serve(connection, client_ctx, tonieInfo, ruid);
+        freeTonieInfo(tonieInfo);
+        return error;
+    }
+    else if (tonieInfo->json._source_type == CT_SOURCE_STREAM)
+    {
+        stream_ram_stop(&client_ctx->state->box.stream_ctx, TRUE);
         char *streamFileRel = &tonieInfo->json._streamFile[osStrlen(client_ctx->settings->internal.datadirfull)];
         TRACE_INFO("Serve streaming content from %s\r\n", tonieInfo->json._source_resolved);
         connection->response.keepAlive = true;
@@ -827,6 +836,7 @@ error_t handleCloudContentExt(HttpConnection *connection, const char_t *uri, con
     {
         // TODO: Add MUTEX on tonieInfo->json._tap._filepath_resolved
 
+        stream_ram_stop(&client_ctx->state->box.stream_ctx, TRUE);
         TRACE_INFO("Serve streaming TAP %s from %s\r\n", tonieInfo->contentPath, tonieInfo->json._source_resolved);
         char *streamFileRel = &tonieInfo->contentPath[osStrlen(client_ctx->settings->internal.datadirfull)];
         connection->response.keepAlive = true;

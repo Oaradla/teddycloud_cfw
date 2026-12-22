@@ -1,5 +1,6 @@
 #include "toniebox_state.h"
 #include "cfw.h"
+#include "stream_ram.h"
 #include "settings.h"
 #include "server_helpers.h"
 
@@ -83,6 +84,11 @@ void tbs_playback(client_ctx_t *client_ctx, toniebox_state_playback_t playback)
         {
             client_ctx->state->box.stream_ctx.active = false;
         }
+        if (client_ctx->state->tag.valid)
+        {
+            /* a stream in RAM is not continued after its playback stopped: its audio goes from memory */
+            stream_ram_stop(&client_ctx->state->box.stream_ctx, TRUE);
+        }
         client_ctx->state->tag.audio_id = 0;
         client_ctx->state->tag.valid = false;
         client_ctx->state->tag.uid = 0;
@@ -147,6 +153,13 @@ bool tbs_cmd_stop(uint8_t overlay_id)
         return false;
     }
     toniebox_state_t *state = get_toniebox_state_id(overlay_id);
+    if (stream_ram_running(&state->box.stream_ctx))
+    {
+        TRACE_INFO("Stopping active RAM stream on overlay %" PRIu8 "\r\n", overlay_id);
+        stream_ram_stop(&state->box.stream_ctx, TRUE);
+        sse_sendEvent("cmd", "stop", true);
+        return true;
+    }
     if (state->box.stream_ctx.active && !state->box.stream_ctx.quit)
     {
         TRACE_INFO("Stopping active stream on overlay %" PRIu8 "\r\n", overlay_id);

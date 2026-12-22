@@ -70,6 +70,9 @@ static const test_case_t tests[] = {
     {"zip_write_stored", test_zip_write_stored},
     {"error_text", test_error_text},
     {"log_lock", test_log_lock},
+    {"stream_buffer_header_and_ring", test_stream_buffer_header_and_ring},
+    {"stream_buffer_writer_stops", test_stream_buffer_writer_stops},
+    {"stream_buffer_concurrent", test_stream_buffer_concurrent},
     {"range_ext", test_range_ext},
     {"os_task_ends_without_its_stack", test_os_task_ends_without_its_stack},
 };

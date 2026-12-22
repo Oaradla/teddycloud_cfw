@@ -862,7 +862,7 @@ test_c: $(PROTO_H_FILES)
 	$(QUIET)$(ECHO) "[ ${CYAN}TEST${NC} ] Build and run C unit tests"
 	$(QUIET)mkdir -p $(BIN_DIR)
 	$(QUIET)$(CC) $(TEST_C_CFLAGS) -DosCreateTask=osCreateTask_upstream -c -o $(BIN_DIR)/test_c_os_port_posix.o $(SRC_DIR)/cyclone/common/os_port_posix.c
-	$(QUIET)$(CC) $(TEST_C_CFLAGS) -I src/proto -I include/protobuf-c -Wl,--gc-sections -o $(BIN_DIR)/test_c $(TEST_C_SRC) $(SRC_DIR)/os_ext.c $(SRC_DIR)/str_ext.c $(SRC_DIR)/fs_ext.c $(SRC_DIR)/esp32_port.c $(SRC_DIR)/platform/platform_linux.c $(BIN_DIR)/test_c_os_port_posix.o $(SRC_DIR)/box_cert.c $(SRC_DIR)/zip_writer.c $(SRC_DIR)/error_text.c $(SRC_DIR)/range_ext.c $(SRC_DIR)/cfw_format.c $(SRC_DIR)/cfw_battery_model.c $(SRC_DIR)/cfw_resume_model.c $(SRC_DIR)/web_auth_crypto.c $(SRC_DIR)/web_auth_net.c $(SRC_DIR)/web_acl_core.c $(TEST_C_CRYPTO_SRC)
+	$(QUIET)$(CC) $(TEST_C_CFLAGS) -I src/proto -I include/protobuf-c -Wl,--gc-sections -o $(BIN_DIR)/test_c $(TEST_C_SRC) $(SRC_DIR)/os_ext.c $(SRC_DIR)/str_ext.c $(SRC_DIR)/fs_ext.c $(SRC_DIR)/esp32_port.c $(SRC_DIR)/platform/platform_linux.c $(BIN_DIR)/test_c_os_port_posix.o $(SRC_DIR)/box_cert.c $(SRC_DIR)/zip_writer.c $(SRC_DIR)/error_text.c $(SRC_DIR)/range_ext.c $(SRC_DIR)/cfw_format.c $(SRC_DIR)/cfw_battery_model.c $(SRC_DIR)/cfw_resume_model.c $(SRC_DIR)/web_auth_crypto.c $(SRC_DIR)/web_auth_net.c $(SRC_DIR)/web_acl_core.c $(SRC_DIR)/stream_buffer.c $(TEST_C_CRYPTO_SRC)
 	$(QUIET)$(BIN_DIR)/test_c
 
 .PHONY: test

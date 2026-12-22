@@ -244,6 +244,19 @@ bool cfw_enabled(const settings_t *settings)
     return get_settings()->cfw.enabled && settings->cfw.enabled;
 }
 
+bool cfw_box_ram_stream(settings_t *settings)
+{
+    if (!cfw_enabled(settings))
+    {
+        return false;
+    }
+    cfw_lock();
+    cfw_box_t *box = cfw_box_get(settings);
+    bool ram = box != NULL && box->helloValid && (box->capabilities & CFW_CAP_RAM_STREAM);
+    cfw_unlock();
+    return ram;
+}
+
 bool cfw_tag_is_event(settings_t *settings, uint64_t ruid)
 {
     if (settings == NULL || !cfw_enabled(settings))

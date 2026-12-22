@@ -1999,6 +1999,14 @@
                 "label": "Taille max. du fichier de stream",
                 "description": "La box peut créer pour chaque stream un fichier vide de cette taille. Si tu utilises 10 Tonies de streaming, la box peut donc réserver 10*240MB. Le seul inconvénient est que la box s'arrête une fois le fichier plein et qu'il faut reposer l'étiquette sur la box. Ne doit pas être un multiple de 4096. Par défaut : 251.658.239, soit 240MB, ce qui correspond à environ 6h."
             },
+            "encode_stream_in_ram": {
+                "label": "Tous les streams en RAM",
+                "description": "Garder le stream de chaque Tonie de streaming en RAM au lieu d'un fichier dans le dossier de contenu. Les streams des Tonies virtuels (ceux que la télécommande d'une box joue) sont toujours gardés uniquement en RAM, même si cette option est désactivée. Seulement si le support CFW est activé (cfw.enabled) ; sans lui, chaque stream va dans son fichier."
+            },
+            "encode_stream_ram_size": {
+                "label": "RAM de stream par box",
+                "description": "Octets de RAM que le stream d'une box gardé en RAM peut occuper : l'encodeur travaille jusqu'à cette distance en avance sur la box, et une box dont la connexion a été coupée peut reprendre à l'intérieur. Arrondi vers le bas à un multiple de 4096. Par défaut : 4 Mo, environ 5 minutes à 96 kbit/s. Seulement si le support CFW est activé."
+            },
             "encode_use_frontend": {
                 "label": "Encodage dans le navigateur",
                 "description": "Utiliser l'encodage côté navigateur au lieu du côté serveur (nécessite un navigateur moderne prenant en charge WebAssembly)"

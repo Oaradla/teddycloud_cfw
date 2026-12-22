@@ -1999,6 +1999,14 @@
                 "label": "Tamaño máximo del archivo de stream",
                 "description": "La caja puede crear un archivo vacío de este tamaño para cada stream. Así, si usas 10 tonies de streaming, la caja puede ocupar 10*240MB. El único inconveniente es que la caja se detendrá cuando el archivo esté lleno y tendrás que volver a colocar la etiqueta en la caja. No debe ser múltiplo de 4096. Predeterminado: 251.658.239, es decir, 240MB, que equivalen a unas 6h."
             },
+            "encode_stream_in_ram": {
+                "label": "Todos los streams en RAM",
+                "description": "Mantener el stream de cada tonie de streaming en RAM en lugar de en un archivo de la carpeta de contenido. Los streams de los tonies virtuales (los que reproduce el control remoto de una caja) se mantienen siempre solo en RAM, también con esta opción desactivada. Solo con el soporte CFW activado (cfw.enabled); sin él, cada stream va a su archivo."
+            },
+            "encode_stream_ram_size": {
+                "label": "RAM de stream por caja",
+                "description": "Bytes de RAM que puede ocupar el stream de una caja mantenido en RAM: el codificador trabaja hasta esta distancia por delante de la caja, y una caja cuya conexión se interrumpió puede continuar dentro de él. Se redondea hacia abajo a un múltiplo de 4096. Predeterminado: 4 MB, unos 5 minutos a 96 kbit/s. Solo con el soporte CFW activado."
+            },
             "encode_use_frontend": {
                 "label": "Codificación en el navegador",
                 "description": "Usar la codificación en el navegador en lugar de en el servidor (requiere un navegador moderno con soporte de WebAssembly)"

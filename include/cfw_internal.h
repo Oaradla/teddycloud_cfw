@@ -15,6 +15,8 @@
 #define CFW_CAP_REMOTE (1 << 10)
 #define CFW_CAP_BATTERY (1 << 11)
 #define CFW_CAP_GLOBAL_RESUME (1 << 14)
+/* content answered with Cache-Control: no-store plays from RAM only, never from the box's SD card */
+#define CFW_CAP_RAM_STREAM (1 << 15)
 #define CFW_CAP_IDLE_TIMES (1 << 12)
 #define CFW_CAP_TEMPORARY (1 << 13)
 

@@ -205,6 +205,11 @@ size_t httpExtFormatResponseHeader(HttpConnection *connection, char *p)
         p += osSprintf(p, "Content-Range: %s\r\n", connection->response.contentRange);
     }
 
+    if (connection->response.noStore)
+    {
+        p += osSprintf(p, "Cache-Control: no-store\r\n");
+    }
+
     /* hardening headers for the web UI (not sent to the boxes) */
     if (!connection->private.api_access_only)
     {

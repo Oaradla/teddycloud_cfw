@@ -1999,6 +1999,14 @@
                 "label": "Maximale Stream-Dateigröße",
                 "description": "Die Box legt für jeden Stream eine leere Datei dieser Größe an. Bei 10 Streaming-Tonies belegt sie also bis zu 10 × 240 MB. Ist die Datei voll, stoppt die Box, und der Tag muss neu aufgelegt werden. Darf kein Vielfaches von 4096 sein. Standard: 251.658.239 (240 MB, etwa 6 h)."
             },
+            "encode_stream_in_ram": {
+                "label": "Alle Streams im RAM",
+                "description": "Den Stream jedes Streaming-Tonies im RAM statt in einer Datei im Content-Ordner halten. Die Streams virtueller Tonies (die die Fernsteuerung einer Box abspielt) liegen immer nur im RAM, auch wenn dies ausgeschaltet ist. Nur bei aktivierter CFW-Unterstützung (cfw.enabled); ohne sie geht jeder Stream in seine Datei."
+            },
+            "encode_stream_ram_size": {
+                "label": "Stream-RAM pro Box",
+                "description": "Bytes RAM, die der im RAM gehaltene Stream einer Box belegen darf: So weit arbeitet der Encoder der Box voraus, und eine Box, deren Verbindung abgebrochen ist, kann innerhalb dieses Bereichs weitermachen. Wird auf ein Vielfaches von 4096 abgerundet. Standard: 4 MB, etwa 5 Minuten bei 96 kbit/s. Nur bei aktivierter CFW-Unterstützung."
+            },
             "encode_use_frontend": {
                 "label": "Im Browser kodieren",
                 "description": "Im Browser statt auf dem Server kodieren (braucht einen aktuellen Browser mit WebAssembly)"

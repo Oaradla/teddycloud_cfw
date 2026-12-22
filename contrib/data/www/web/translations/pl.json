@@ -1999,6 +1999,14 @@
                 "label": "Maks. rozmiar pliku strumienia",
                 "description": "Box może utworzyć pusty plik o tej długości dla każdego strumienia. Jeśli więc używasz 10 Tonies ze streamingiem, box może zająć 10*240MB. Jedyną wadą jest to, że box zatrzyma się po zapełnieniu pliku i trzeba będzie ponownie położyć tag na boxie. Nie może być wielokrotnością 4096, domyślnie: 251.658.239, czyli 240MB, co odpowiada około 6h."
             },
+            "encode_stream_in_ram": {
+                "label": "Wszystkie strumienie w RAM",
+                "description": "Trzymaj strumień każdego Tonie ze streamingiem w RAM zamiast w pliku w folderze treści. Strumienie wirtualnych Tonies (odtwarzanych przez zdalne sterowanie boxa) są zawsze trzymane tylko w RAM, także przy wyłączonej tej opcji. Tylko przy włączonej obsłudze CFW (cfw.enabled); bez niej każdy strumień trafia do swojego pliku."
+            },
+            "encode_stream_ram_size": {
+                "label": "RAM strumienia na box",
+                "description": "Bajty RAM, które może zająć trzymany w RAM strumień boxa: enkoder pracuje o tyle przed boxem, a box, któremu przerwało się połączenie, może kontynuować w tym zakresie. Zaokrąglane w dół do wielokrotności 4096. Domyślnie: 4 MB, około 5 minut przy 96 kbit/s. Tylko przy włączonej obsłudze CFW."
+            },
             "encode_use_frontend": {
                 "label": "Kodowanie w przeglądarce",
                 "description": "Używaj kodowania po stronie przeglądarki zamiast po stronie serwera (wymaga nowoczesnej przeglądarki z obsługą WebAssembly)"

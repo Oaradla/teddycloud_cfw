@@ -2119,6 +2119,10 @@
                 "label": "Image des tags événement",
                 "description": "Image affichée pour un Tonie qui est un tag événement, à la place de l'image de son contenu"
             },
+            "cfw_stream_image": {
+                "label": "Image des streams",
+                "description": "Image du Tonie caché d'une URL que la télécommande joue ; il apparaît sous le nom Stream"
+            },
             "cfw_event_notice_language": {
                 "label": "Langue de l'annonce des tags événement",
                 "description": "Un tag événement ne joue aucun contenu. Une box sans firmware personnalisé entend à la place une annonce dans cette langue"

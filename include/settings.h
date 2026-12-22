@@ -469,6 +469,7 @@ typedef struct
     bool setup_page_update;
     bool global_resume;
     char *event_image;
+    char *stream_image;
     uint32_t event_notice_language;
     settings_cfw_box_t box;
     settings_cfw_update_t update;

@@ -696,6 +696,9 @@ def test_virtual_tonie_plays_library_content(box, box_id, start):
         # neither the content request nor a claim shows the virtual tonie among the tonies
         box.request("GET", f"/v1/claim/{ruid}")
         assert api_json("GET", f"/content/json/get/{ruid.lower()}?overlay={box_id}")[1]["hide"] is True
+        # a library file keeps its own name and picture, only the tonie of a URL is named Stream
+        tag = next(t for t in api_json("GET", f"/api/getTagIndex?overlay={box_id}")[1]["tags"] if t["ruid"].upper() == ruid)
+        assert tag.get("sourceInfo", {}).get("series") != "Stream"
 
         playing = struct.pack("<9I", 2, int.from_bytes(args[:4], "little"), int.from_bytes(args[4:], "little"), 0, 0, 0, 6 | (15 << 8), 0, 0)
         box.rtnl(cfw.record(cfw.FUNC_REMOTE_RESULT, struct.pack("<III", 71, 0, 0), **start.next()),
@@ -733,6 +736,9 @@ def test_play_of_a_url_gets_a_new_hidden_stream_tonie_each_time(box, box_id, sta
             assert args.hex() == ruid
             entry = api_json("GET", f"/content/json/get/{ruid}?overlay={box_id}")[1]
             assert entry["source"] == url and entry["hide"] is True and entry["nocloud"] is True
+            # the tag list names it Stream, with its picture, instead of its RUID
+            tag = next(t for t in api_json("GET", f"/api/getTagIndex?overlay={box_id}")[1]["tags"] if t["ruid"].lower() == ruid)
+            assert tag["sourceInfo"]["series"] == "Stream" and tag["sourceInfo"]["picture"] == "/img_cfw_stream.png"
             box.request("GET", f"/v1/claim/{ruid.upper()}")
             assert api_json("GET", f"/content/json/get/{ruid}?overlay={box_id}")[1]["hide"] is True
             # kept with the box state, so the next play deletes it also after a restart of TeddyCloud

@@ -2119,6 +2119,10 @@
                 "label": "Event tag picture",
                 "description": "Picture shown for a tonie that is an event tag, instead of the picture of its content"
             },
+            "cfw_stream_image": {
+                "label": "Stream picture",
+                "description": "Picture of the hidden tonie of a URL the remote control plays, shown with the name Stream"
+            },
             "cfw_event_notice_language": {
                 "label": "Event tag notice language",
                 "description": "An event tag plays no content. A box without the custom firmware hears a notice in this language instead"

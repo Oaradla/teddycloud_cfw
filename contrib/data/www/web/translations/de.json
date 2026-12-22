@@ -2119,6 +2119,10 @@
                 "label": "Bild für Event-Tags",
                 "description": "Bild, das bei einem Tonie, der ein Event-Tag ist, statt des Bilds seines Inhalts erscheint"
             },
+            "cfw_stream_image": {
+                "label": "Bild für Streams",
+                "description": "Bild des versteckten Tonies einer URL, die die Fernsteuerung abspielt; er erscheint mit dem Namen Stream"
+            },
             "cfw_event_notice_language": {
                 "label": "Sprache der Event-Ansage",
                 "description": "Ein Event-Tag spielt keinen Inhalt ab. Eine Box ohne Custom Firmware hört stattdessen eine Ansage in dieser Sprache"

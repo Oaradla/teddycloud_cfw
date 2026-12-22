@@ -2119,6 +2119,10 @@
                 "label": "Imagen de las etiquetas de evento",
                 "description": "Imagen que se muestra para un Tonie que es una etiqueta de evento, en lugar de la imagen de su contenido"
             },
+            "cfw_stream_image": {
+                "label": "Imagen de los streams",
+                "description": "Imagen del Tonie oculto de una URL que reproduce el control remoto; aparece con el nombre Stream"
+            },
             "cfw_event_notice_language": {
                 "label": "Idioma del aviso de etiquetas de evento",
                 "description": "Una etiqueta de evento no reproduce contenido. Una caja sin firmware personalizado oye en su lugar un aviso en este idioma"

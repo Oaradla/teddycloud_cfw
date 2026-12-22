@@ -2119,6 +2119,10 @@
                 "label": "Obraz tagów zdarzeń",
                 "description": "Obraz wyświetlany dla Toniego będącego tagiem zdarzenia zamiast obrazu jego zawartości"
             },
+            "cfw_stream_image": {
+                "label": "Obraz strumieni",
+                "description": "Obraz ukrytego Toniego adresu URL odtwarzanego przez zdalne sterowanie; wyświetla się pod nazwą Stream"
+            },
             "cfw_event_notice_language": {
                 "label": "Język komunikatu tagu zdarzenia",
                 "description": "Tag zdarzenia nie odtwarza zawartości. Box bez niestandardowego firmware słyszy zamiast tego komunikat w tym języku"

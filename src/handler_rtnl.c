@@ -132,7 +132,7 @@ static char *rtnl_field6_strdup(const TonieRtnlLog2 *log2, size_t offset)
     return out;
 }
 
-static char *absolute_url(const char *url_or_path)
+char *absolute_url(const char *url_or_path)
 {
     char *url = strdup(url_or_path);
 
@@ -340,7 +340,18 @@ void rtnlEvent(HttpConnection *connection, TonieRtnlRPC *rpc, client_ctx_t *clie
             sse_sendEvent("ContentAudioId", str_buf, true);
             mqtt_sendBoxEvent("ContentAudioId", str_buf, client_ctx);
 
-            if (item == NULL)
+            if (client_ctx->state->tag.stream)
+            {
+                /* name and picture as in the tag list */
+                char *picture = client_ctx->settings->cfw.stream_image;
+                char *url = absolute_url(picture);
+                sse_sendEvent("ContentTitle", "Stream", true);
+                mqtt_sendBoxEvent("ContentTitle", "Stream", client_ctx);
+                sse_sendEvent("ContentPicture", picture, true);
+                mqtt_sendBoxEvent("ContentPicture", url, client_ctx);
+                osFreeMem(url);
+            }
+            else if (item == NULL)
             {
                 sse_sendEvent("ContentTitle", "Unknown", true);
                 mqtt_sendBoxEvent("ContentTitle", "Unknown", client_ctx);

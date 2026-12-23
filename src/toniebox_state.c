@@ -3,6 +3,8 @@
 #include "stream_ram.h"
 #include "settings.h"
 #include "server_helpers.h"
+#include "handler_rtnl.h"
+#include "toniesJson.h"
 
 static toniebox_state_t Box_State_Overlay[MAX_OVERLAYS];
 
@@ -92,13 +94,17 @@ void tbs_playback(client_ctx_t *client_ctx, toniebox_state_playback_t playback)
         client_ctx->state->tag.audio_id = 0;
         client_ctx->state->tag.valid = false;
         client_ctx->state->tag.uid = 0;
+        client_ctx->state->tag.stream = false;
 
         sse_sendEvent("playback", "stopped", true);
         mqtt_sendBoxEvent("Playback", "OFF", client_ctx);
         mqtt_sendBoxEvent("TagValid", "", client_ctx);
         mqtt_sendBoxEvent("ContentAudioId", "", client_ctx);
         mqtt_sendBoxEvent("ContentTitle", "", client_ctx);
-        char *url = custom_asprintf("%s/img_empty.png", settings_get_string("core.host_url"));
+        /* nothing plays: the box itself, or the empty picture as long as its model is not set */
+        char *picture = tonieboxes_picture(client_ctx->settings->boxModel);
+        char *url = absolute_url(picture != NULL ? picture : "/img_empty.png");
+        osFreeMem(picture);
         mqtt_sendBoxEvent("ContentPicture", url, client_ctx);
         osFreeMem(url);
         break;
@@ -130,6 +136,11 @@ void tbs_playback_file(client_ctx_t *client_ctx, char *filepath)
     {
         return;
     }
+
+    /* a stream is played without a tag: only the path tells which content it is */
+    char ruid[17];
+    osSnprintf(ruid, sizeof(ruid), "%s%s", dir, file);
+    client_ctx->state->tag.stream = cfw_is_stream_ruid(ruid, client_ctx->settings);
 
     if (strncmp(dir, "0000000", 7) == 0)
     {

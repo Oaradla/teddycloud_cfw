@@ -26,7 +26,7 @@ from urllib.parse import urlparse
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from sim import cfw  # noqa: E402
+from sim import cfw, rtnl  # noqa: E402
 from sim.box import Box  # noqa: E402
 from sim.mqtt_broker import MqttBroker  # noqa: E402
 from sim.upstream import FakeCloud  # noqa: E402
@@ -1794,3 +1794,63 @@ def test_goodbye_takes_the_box_offline_at_once(box, box_id, start):
     wait_until(lambda: not box_entry(box)["online"])
     assert api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["online"] is False
 
+
+def test_picture_through_mqtt(box, box_id, start):
+    # the box's own picture while nothing plays; without a model the empty one; a stream has a name and a picture
+    config = Path(SANDBOX) / "config" / "tonieboxes.custom.json"
+    before = config.read_bytes() if config.exists() else None
+    broker = MqttBroker()
+
+    def value(name):
+        return next((broker.value(t) for t in list(broker.published) if t.endswith("/" + name)), None) or ""
+
+    def picture(*frames):
+        box.rtnl(*frames)
+        return value("ContentPicture")
+
+    def stopped():
+        return picture(rtnl.frame(rtnl.log3(int(time.time()), 13)))
+
+    try:
+        config.write_text(json.dumps([{"id": "99-0001", "name": "Test", "img_src": "http://127.0.0.1:1/box.png"},
+                                      {"id": "99-0002", "name": "Local", "img_src": "/custom_img/box.png"}]))
+        set_setting("mqtt.hostname", "127.0.0.1")
+        set_setting("mqtt.port", broker.port)
+        set_setting("mqtt.enabled", True)
+        set_setting("boxModel", "", box_id)
+        wait_until(lambda: stopped().endswith("/img_empty.png"), timeout=30)
+        set_setting("boxModel", "99-0001", box_id)
+        wait_until(lambda: stopped() == "http://127.0.0.1:1/box.png")
+        # content of its own without an entry in the tonies list
+        playing = cfw.record(rtnl.FUNC_AUDIO_ID_CC3200, struct.pack("<I", 0x19000001), group=20, **start.next())
+        wait_until(lambda: picture(playing).endswith("/img_custom.png"))
+        # the hidden tonie of a URL, known only by the path of the content the box opens
+        set_setting("cfw.remote_control", True, box_id)
+        send_hello(box, start)
+        status, text = api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "url": "http://127.0.0.1:9/picture.mp3"})
+        assert status == 200, text
+        ruid = json.loads(text)["ruid"].upper()
+
+        def opened(name):
+            return cfw.record(6480, f"CONTENT/{name[:8]}/{name[8:]}".encode() + bytes(9), group=22, **start.next())
+
+        wait_until(lambda: picture(opened(ruid), playing).endswith("/img_cfw_stream.png"))
+        assert value("ContentTitle") == "Stream"
+        # another content after it is no stream any more
+        wait_until(lambda: picture(opened("0A0B0C0D500304E0"), playing).endswith("/img_custom.png"))
+        assert value("ContentTitle") == "Unknown"
+        set_setting("boxModel", "99-0002", box_id)
+        wait_until(lambda: stopped().startswith("http") and stopped().endswith("/custom_img/box.png"))
+        set_setting("boxModel", "99-0003", box_id)
+        wait_until(lambda: stopped().endswith("/img_empty.png"))
+    finally:
+        set_setting("mqtt.enabled", False)
+        reset_setting("mqtt.hostname")
+        reset_setting("mqtt.port")
+        reset_setting("boxModel", box_id)
+        reset_setting("cfw.remote_control", box_id)
+        if before is None:
+            config.unlink()
+        else:
+            config.write_bytes(before)
+        broker.close()

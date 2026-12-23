@@ -53,6 +53,7 @@ typedef struct
     bool valid;
     uint32_t audio_id;
     bool custom;
+    bool stream; /* plays the hidden tonie of a URL (cfw_is_stream_ruid) */
 } toniebox_state_tag_t;
 
 typedef struct

@@ -290,6 +290,24 @@ bool cfw_content_known(const char *ruid, settings_t *settings)
     return known;
 }
 
+bool cfw_is_stream_ruid(const char *ruid, settings_t *settings)
+{
+    if (!cfw_is_virtual_ruid(ruid) || !cfw_content_known(ruid, settings))
+    {
+        return false;
+    }
+    char text[17];
+    osStrncpy(text, ruid, sizeof(text) - 1);
+    text[sizeof(text) - 1] = '\0';
+    tonie_info_t *info = getTonieInfoFromRuid(text, false, settings);
+    bool stream = info != NULL && info->json.source != NULL && osStrlen(info->json.source) > 0 && osStrncmp(info->json.source, "lib://", 6);
+    if (info != NULL)
+    {
+        freeTonieInfo(info);
+    }
+    return stream;
+}
+
 bool cfw_tag_is_event_ruid(settings_t *settings, const char *ruid)
 {
     uint64_t value;

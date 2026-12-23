@@ -32,6 +32,7 @@ class MqttBroker:
         self.server.listen(4)
         self.port = self.server.getsockname()[1]
         self.published = {}
+        self.retained = {}  # what a broker keeps for later subscribers; an empty payload removes it
         self.subscribed = set()
         self.client = None
         self.lock = threading.Lock()
@@ -84,6 +85,10 @@ class MqttBroker:
                         conn.sendall(b"\x40\x02" + packet_id)
                     with self.lock:
                         self.published[topic] = rest.decode(errors="replace")
+                        if header & 1 and rest:
+                            self.retained[topic] = self.published[topic]
+                        elif header & 1:
+                            self.retained.pop(topic, None)
                 elif kind == 8:  # SUBSCRIBE
                     packet_id, pos, granted = body[:2], 2, b""
                     while pos < len(body):

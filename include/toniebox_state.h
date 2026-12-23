@@ -18,6 +18,13 @@ void tbs_knock(client_ctx_t *client_ctx, bool forward);
 void tbs_tilt(client_ctx_t *client_ctx, bool forward);
 void tbs_playback(client_ctx_t *client_ctx, toniebox_state_playback_t playback);
 void tbs_playback_stop(client_ctx_t *client_ctx);
+/* title and picture (path or URL) of what the box plays, for MQTT */
+void tbs_content(client_ctx_t *client_ctx, const char *title, const char *picture);
+/* the box went off, restarted or plays nothing: whatever was reported before is over */
+void tbs_reset(client_ctx_t *client_ctx);
+/* the box is silent: it shows itself, until it is back with what it played */
+void tbs_offline(client_ctx_t *client_ctx);
+void tbs_online_again(client_ctx_t *client_ctx);
 void tbs_playback_file(client_ctx_t *client_ctx, char *filepath);
 void tbs_playback_system_sound(client_ctx_t *client_ctx, toniebox_state_system_sound_lang_t language, toniebox_state_system_sound_t system_sound);
 

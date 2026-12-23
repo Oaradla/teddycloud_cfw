@@ -151,12 +151,12 @@ def test_pictures_for_home_assistant_need_no_login():
     visitor = Client()
     assert visitor.get("/cache/0000000000000000000000000000000000000000000000000000000000000000.png")[0] == 404
     # the sandbox has no web files, so a picture that passes is not found rather than refused
-    for picture in ("/img_custom.png", "/img_unknown.png", "/img_empty.png"):
+    for picture in ("/img_custom.png", "/img_unknown.png", "/img_empty.png", "/img_cfw_stream.png", "/img_cfw_event.png"):
         assert visitor.get(picture)[0] == 404, picture
     assert visitor.get("/cache/stats.html")[0] == 401
     assert visitor.post("/cache/0000.png", {})[0] == 401
     assert visitor.get("/custom_img/x.png")[0] == 401
-    assert visitor.get("/img_cfw_event.png")[0] == 401
+    assert visitor.get("/img_other.png")[0] == 401
 
 
 def test_custom_picture_through_the_cache_needs_no_login():

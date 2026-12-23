@@ -25,6 +25,50 @@ toniebox_state_t *get_toniebox_state_id(uint8_t id)
     return &Box_State_Overlay[id];
 }
 
+void tbs_content(client_ctx_t *client_ctx, const char *title, const char *picture)
+{
+    char *url = absolute_url(picture);
+    mqtt_sendBoxEvent("ContentTitle", title, client_ctx);
+    mqtt_sendBoxEvent("ContentPicture", url, client_ctx);
+    osFreeMem(url);
+    client_ctx->state->box.content_sent = true;
+}
+
+/* nothing plays: an event tag on the box, else the box itself, or the empty picture as long as its model is not set */
+static void content_idle(client_ctx_t *client_ctx)
+{
+    if (client_ctx->state->tag.event)
+    {
+        tbs_content(client_ctx, "Event-Tag", client_ctx->settings->cfw.event_image);
+        return;
+    }
+    char *picture = tonieboxes_picture(client_ctx->settings->boxModel);
+    tbs_content(client_ctx, "", picture != NULL ? picture : "/img_empty.png");
+    osFreeMem(picture);
+}
+
+void tbs_reset(client_ctx_t *client_ctx)
+{
+    client_ctx->state->tag.event = false;
+    tbs_playback(client_ctx, TBS_PLAYBACK_STOPPED);
+}
+
+void tbs_offline(client_ctx_t *client_ctx)
+{
+    client_ctx->state->tag.event = false;
+    mqtt_sendBoxEvent("Playback", "OFF", client_ctx);
+    content_idle(client_ctx);
+}
+
+void tbs_online_again(client_ctx_t *client_ctx)
+{
+    if (client_ctx->state->tag.audio_id != 0)
+    {
+        mqtt_sendBoxEvent("Playback", "ON", client_ctx);
+        rtnl_content(client_ctx, client_ctx->state->tag.audio_id);
+    }
+}
+
 void tbs_tag_placed(client_ctx_t *client_ctx, uint64_t uid, bool valid)
 {
     client_ctx->state->tag.uid = uid;
@@ -41,6 +85,13 @@ void tbs_tag_placed(client_ctx_t *client_ctx, uint64_t uid, bool valid)
 
     mqtt_sendBoxEvent(valid ? "TagValid" : "TagInvalid", cuid, client_ctx);
     mqtt_sendBoxEvent(!valid ? "TagValid" : "TagInvalid", "", client_ctx);
+
+    client_ctx->state->tag.event = valid && cfw_runs_event_tag(client_ctx->settings, uid);
+    if (client_ctx->state->tag.event)
+    {
+        mqtt_sendBoxEvent("Playback", "OFF", client_ctx);
+        content_idle(client_ctx);
+    }
 }
 
 void tbs_tag_removed(client_ctx_t *client_ctx, uint64_t uid, bool valid)
@@ -57,6 +108,15 @@ void tbs_tag_removed(client_ctx_t *client_ctx, uint64_t uid, bool valid)
 
     mqtt_sendBoxEvent(valid ? "TagValid" : "TagInvalid", cuid, client_ctx);
     mqtt_sendBoxEvent(!valid ? "TagValid" : "TagInvalid", "", client_ctx);
+
+    if (client_ctx->state->tag.event)
+    {
+        /* the box reports no end of a playback for it */
+        client_ctx->state->tag.event = false;
+        client_ctx->state->tag.valid = false;
+        client_ctx->state->tag.uid = 0;
+        content_idle(client_ctx);
+    }
 }
 
 void tbs_knock(client_ctx_t *client_ctx, bool forward)
@@ -77,6 +137,11 @@ void tbs_playback(client_ctx_t *client_ctx, toniebox_state_playback_t playback)
     case TBS_PLAYBACK_STARTING:
         sse_sendEvent("playback", "starting", true);
         mqtt_sendBoxEvent("Playback", "OFF", client_ctx);
+        if (client_ctx->state->tag.event)
+        {
+            break; /* it only runs its actions */
+        }
+        /* fall through */
     case TBS_PLAYBACK_STARTED:
         sse_sendEvent("playback", "started", true);
         mqtt_sendBoxEvent("Playback", "ON", client_ctx);
@@ -100,13 +165,7 @@ void tbs_playback(client_ctx_t *client_ctx, toniebox_state_playback_t playback)
         mqtt_sendBoxEvent("Playback", "OFF", client_ctx);
         mqtt_sendBoxEvent("TagValid", "", client_ctx);
         mqtt_sendBoxEvent("ContentAudioId", "", client_ctx);
-        mqtt_sendBoxEvent("ContentTitle", "", client_ctx);
-        /* nothing plays: the box itself, or the empty picture as long as its model is not set */
-        char *picture = tonieboxes_picture(client_ctx->settings->boxModel);
-        char *url = absolute_url(picture != NULL ? picture : "/img_empty.png");
-        osFreeMem(picture);
-        mqtt_sendBoxEvent("ContentPicture", url, client_ctx);
-        osFreeMem(url);
+        content_idle(client_ctx);
         break;
     default:
         break;

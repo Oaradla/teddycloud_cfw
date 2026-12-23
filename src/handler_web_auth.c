@@ -1535,11 +1535,13 @@ static const char *const public_api[] = {
     "/api/auth/refresh-token",
     NULL};
 
-/* the pictures of the content MQTT reports when no cached picture fits */
+/* the pictures MQTT reports when no cached picture fits: of unknown content, a stream, an event tag */
 static const char *const mqtt_pictures[] = {
     "/img_custom.png",
     "/img_unknown.png",
     "/img_empty.png",
+    "/img_cfw_stream.png",
+    "/img_cfw_event.png",
     NULL};
 
 /* what a login may do that still has to change its password */

@@ -12,4 +12,6 @@ t_ha_info *mqtt_get_box(client_ctx_t *client_ctx);
 /* the Home Assistant device of a box, NULL when it has none yet */
 t_ha_info *mqtt_find_box(const char *box_id);
 bool mqtt_publish(const char *item_topic, const char *content);
+/* the broker keeps the message for clients that subscribe later */
+bool mqtt_publish_retained(const char *item_topic, const char *content);
 bool mqtt_subscribe(const char *item_topic);

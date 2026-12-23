@@ -165,6 +165,59 @@ char *absolute_url(const char *url_or_path)
     return url;
 }
 
+void rtnl_content(client_ctx_t *client_ctx, uint32_t audioId)
+{
+    char str_buf[33];
+    client_ctx->state->tag.audio_id = audioId;
+    osSprintf(str_buf, "%u", audioId);
+    /* no valid tag (none since the server started, playback stopped, or an invalid tag; log entries
+       can arrive late): reading it would create content for a tag that is not playing */
+    tonie_info_t *tonieInfo = NULL;
+    if (client_ctx->state->tag.uid != 0 && client_ctx->state->tag.valid)
+    {
+        tonieInfo = getTonieInfoFromUid(client_ctx->state->tag.uid, false, client_ctx->settings);
+    }
+    toniesJson_item_t *item = NULL;
+    /* audio id 1 is the empty content of creative tonies, mostly with one shared hash: only the tag's model tells them apart */
+    if (audioId != SPECIAL_AUDIO_ID_ONE)
+    {
+        /* the box reports no hash: take the one of the tag's TAF when that is what it plays */
+        uint8_t *hash = (tonieInfo != NULL && tonieInfo->valid && tonieInfo->tafHeader->audio_id == audioId) ? tonieInfo->tafHeader->sha1_hash.data : NULL;
+        item = tonies_byAudioIdPreferHash(audioId, hash);
+    }
+    if (item == NULL && tonieInfo != NULL && (tonieInfo->valid || (tonieInfo->json._valid && tonieInfo->json.tonie_model != NULL)))
+    {
+        item = tonies_byModel(tonieInfo->json.tonie_model);
+    }
+    if (tonieInfo != NULL)
+    {
+        freeTonieInfo(tonieInfo);
+    }
+    sse_sendEvent("ContentAudioId", str_buf, true);
+    mqtt_sendBoxEvent("ContentAudioId", str_buf, client_ctx);
+
+    if (client_ctx->state->tag.stream)
+    {
+        /* name and picture as in the tag list */
+        char *picture = client_ctx->settings->cfw.stream_image;
+        sse_sendEvent("ContentTitle", "Stream", true);
+        sse_sendEvent("ContentPicture", picture, true);
+        tbs_content(client_ctx, "Stream", picture);
+    }
+    else if (item == NULL)
+    {
+        sse_sendEvent("ContentTitle", "Unknown", true);
+        /* a custom tonie, or no image in the json file */
+        tbs_content(client_ctx, "Unknown", audioId < TEDDY_BENCH_AUDIO_ID_DEDUCT ? "/img_custom.png" : "/img_unknown.png");
+    }
+    else
+    {
+        sse_sendEvent("ContentTitle", item->title, true);
+        sse_sendEvent("ContentPicture", item->picture, true);
+        tbs_content(client_ctx, item->title, item->picture);
+    }
+}
+
 void rtnlEvent(HttpConnection *connection, TonieRtnlRPC *rpc, client_ctx_t *client_ctx)
 {
     char_t buffer[4096];
@@ -311,76 +364,7 @@ void rtnlEvent(HttpConnection *connection, TonieRtnlRPC *rpc, client_ctx_t *clie
         }
         else if (((rpc->log2->function_group == RTNL2_FUGR_AUDIO_A && (rpc->log2->function == RTNL2_FUNC_AUDIO_ID_CC3200 || rpc->log2->function == RTNL2_FUNC_AUDIO_ID_ESP32)) || (rpc->log2->function_group == RTNL2_FUGR_AUDIO_B && rpc->log2->function == RTNL2_FUNC_AUDIO_ID)) && rpc->log2->field6.len >= 4)
         {
-            uint32_t audioId = read_little_endian32(rpc->log2->field6.data);
-            client_ctx->state->tag.audio_id = audioId;
-            osSprintf(str_buf, "%u", audioId);
-            /* no valid tag (none since the server started, playback stopped, or an invalid tag; log entries
-               can arrive late): reading it would create content for a tag that is not playing */
-            tonie_info_t *tonieInfo = NULL;
-            if (client_ctx->state->tag.uid != 0 && client_ctx->state->tag.valid)
-            {
-                tonieInfo = getTonieInfoFromUid(client_ctx->state->tag.uid, false, client_ctx->settings);
-            }
-            toniesJson_item_t *item = NULL;
-            /* audio id 1 is the empty content of creative tonies, mostly with one shared hash: only the tag's model tells them apart */
-            if (audioId != SPECIAL_AUDIO_ID_ONE)
-            {
-                /* the box reports no hash: take the one of the tag's TAF when that is what it plays */
-                uint8_t *hash = (tonieInfo != NULL && tonieInfo->valid && tonieInfo->tafHeader->audio_id == audioId) ? tonieInfo->tafHeader->sha1_hash.data : NULL;
-                item = tonies_byAudioIdPreferHash(audioId, hash);
-            }
-            if (item == NULL && tonieInfo != NULL && (tonieInfo->valid || (tonieInfo->json._valid && tonieInfo->json.tonie_model != NULL)))
-            {
-                item = tonies_byModel(tonieInfo->json.tonie_model);
-            }
-            if (tonieInfo != NULL)
-            {
-                freeTonieInfo(tonieInfo);
-            }
-            sse_sendEvent("ContentAudioId", str_buf, true);
-            mqtt_sendBoxEvent("ContentAudioId", str_buf, client_ctx);
-
-            if (client_ctx->state->tag.stream)
-            {
-                /* name and picture as in the tag list */
-                char *picture = client_ctx->settings->cfw.stream_image;
-                char *url = absolute_url(picture);
-                sse_sendEvent("ContentTitle", "Stream", true);
-                mqtt_sendBoxEvent("ContentTitle", "Stream", client_ctx);
-                sse_sendEvent("ContentPicture", picture, true);
-                mqtt_sendBoxEvent("ContentPicture", url, client_ctx);
-                osFreeMem(url);
-            }
-            else if (item == NULL)
-            {
-                sse_sendEvent("ContentTitle", "Unknown", true);
-                mqtt_sendBoxEvent("ContentTitle", "Unknown", client_ctx);
-                if (audioId < TEDDY_BENCH_AUDIO_ID_DEDUCT)
-                {
-                    /* custom tonie */
-                    char *url = custom_asprintf("%s/img_custom.png", settings_get_string("core.host_url"));
-                    mqtt_sendBoxEvent("ContentPicture", url, client_ctx);
-                    osFreeMem(url);
-                }
-                else
-                {
-                    /* no image in the json file */
-                    char *url = custom_asprintf("%s/img_unknown.png", settings_get_string("core.host_url"));
-                    mqtt_sendBoxEvent("ContentPicture", url, client_ctx);
-                    osFreeMem(url);
-                }
-            }
-            else
-            {
-                char *url = absolute_url(item->picture);
-
-                sse_sendEvent("ContentTitle", item->title, true);
-                mqtt_sendBoxEvent("ContentTitle", item->title, client_ctx);
-                sse_sendEvent("ContentPicture", item->picture, true);
-                mqtt_sendBoxEvent("ContentPicture", url, client_ctx);
-
-                osFreeMem(url);
-            }
+            rtnl_content(client_ctx, (uint32_t)read_little_endian32(rpc->log2->field6.data));
         }
         else if (rpc->log2->function_group == RTNL2_FUGR_TILT && rpc->log2->field6.len >= 4)
         {

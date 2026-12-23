@@ -23,6 +23,8 @@ bool_t cfw_rtnl_idle(HttpConnection *connection);
    for switching back. A box without the CFW gets a notice in cfw.event_notice_language instead */
 bool cfw_tag_is_event(settings_t *settings, uint64_t ruid);
 bool cfw_tag_is_event_ruid(settings_t *settings, const char *ruid);
+/* the box runs the event of this tag itself (custom firmware) instead of playing something */
+bool cfw_runs_event_tag(settings_t *settings, uint64_t uid);
 bool cfw_is_virtual_ruid(const char *ruid);
 /* the hidden tonie of a URL the remote control plays, not that of a library file */
 bool cfw_is_stream_ruid(const char *ruid, settings_t *settings);

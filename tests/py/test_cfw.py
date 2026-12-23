@@ -1800,6 +1800,7 @@ def test_picture_through_mqtt(box, box_id, start):
     config = Path(SANDBOX) / "config" / "tonieboxes.custom.json"
     before = config.read_bytes() if config.exists() else None
     broker = MqttBroker()
+    event_ruid = "0A0B0C0D500304E0"
 
     def value(name):
         return next((broker.value(t) for t in list(broker.published) if t.endswith("/" + name)), None) or ""
@@ -1822,8 +1823,14 @@ def test_picture_through_mqtt(box, box_id, start):
         set_setting("boxModel", "99-0001", box_id)
         wait_until(lambda: stopped() == "http://127.0.0.1:1/box.png")
         # content of its own without an entry in the tonies list
-        playing = cfw.record(rtnl.FUNC_AUDIO_ID_CC3200, struct.pack("<I", 0x19000001), group=20, **start.next())
-        wait_until(lambda: picture(playing).endswith("/img_custom.png"))
+        def playing():
+            return cfw.record(rtnl.FUNC_AUDIO_ID_CC3200, struct.pack("<I", 0x19000001), group=20, **start.next())
+
+        wait_until(lambda: picture(playing()).endswith("/img_custom.png"))
+        # kept by the broker for Home Assistant after a restart, with the entity itself
+        assert any(t.endswith("/ContentPicture") and v.endswith("/img_custom.png") for t, v in list(broker.retained.items()))
+        assert any(t.endswith("/ContentPicture/config") for t in list(broker.retained))
+        assert not any(t.endswith("/Playback") for t in list(broker.retained))
         # the hidden tonie of a URL, known only by the path of the content the box opens
         set_setting("cfw.remote_control", True, box_id)
         send_hello(box, start)
@@ -1834,11 +1841,25 @@ def test_picture_through_mqtt(box, box_id, start):
         def opened(name):
             return cfw.record(6480, f"CONTENT/{name[:8]}/{name[8:]}".encode() + bytes(9), group=22, **start.next())
 
-        wait_until(lambda: picture(opened(ruid), playing).endswith("/img_cfw_stream.png"))
+        wait_until(lambda: picture(opened(ruid), playing()).endswith("/img_cfw_stream.png"))
         assert value("ContentTitle") == "Stream"
         # another content after it is no stream any more
-        wait_until(lambda: picture(opened("0A0B0C0D500304E0"), playing).endswith("/img_custom.png"))
+        wait_until(lambda: picture(opened("0A0B0C0D500304E0"), playing()).endswith("/img_custom.png"))
         assert value("ContentTitle") == "Unknown"
+        # the box says goodbye while it plays, then restarts while it plays: no end of the playback comes
+        wait_until(lambda: picture(cfw.record(cfw.FUNC_GOODBYE, b"", **start.next())) == "http://127.0.0.1:1/box.png")
+        assert value("Playback") == "OFF" and value("ContentTitle") == ""
+        wait_until(lambda: picture(playing()).endswith("/img_custom.png"))
+        start.sequence = 0
+        wait_until(lambda: picture(cfw.hello(BUILD, CAPS_ALL, **start.next())) == "http://127.0.0.1:1/box.png")
+        # an event tag plays nothing, and the box reports no end for it
+        assert api("POST", f"/api/cfw/tag?ruid={event_ruid}", {"kind": "event", "event": {"actions": [{"action": 1, "mode": 0, "value": 3}]}})[0] == 200
+        uid = cfw.tag_valid("E00403500D0C0B0A")
+        starting = rtnl.frame(rtnl.log3(int(time.time()), 11))
+        wait_until(lambda: picture(cfw.record(rtnl.FUNC_TAG_VALID_CC3200, uid, group=15, **start.next()), starting).endswith("/img_cfw_event.png"))
+        assert value("ContentTitle") == "Event-Tag" and value("Playback") == "OFF"
+        wait_until(lambda: picture(cfw.record(8630, uid, group=15, **start.next())) == "http://127.0.0.1:1/box.png")
+        assert value("ContentTitle") == "" and value("Playback") == "OFF"
         set_setting("boxModel", "99-0002", box_id)
         wait_until(lambda: stopped().startswith("http") and stopped().endswith("/custom_img/box.png"))
         set_setting("boxModel", "99-0003", box_id)
@@ -1848,6 +1869,7 @@ def test_picture_through_mqtt(box, box_id, start):
         reset_setting("mqtt.hostname")
         reset_setting("mqtt.port")
         reset_setting("boxModel", box_id)
+        api("POST", f"/api/cfw/tag?ruid={event_ruid}", {"kind": "none"})
         reset_setting("cfw.remote_control", box_id)
         if before is None:
             config.unlink()

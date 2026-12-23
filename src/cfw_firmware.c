@@ -1746,6 +1746,7 @@ static void github_task(void *param)
 void cfw_loop(void)
 {
     cfw_purge_loop();
+    cfw_offline_loop();
     settings_t *settings = get_settings();
     if (!cfw_enabled(settings) || settings->cfw.firmware.github_download == 0 || settings->cfw.firmware.github_repo == NULL || settings->cfw.firmware.github_repo[0] == '\0')
     {

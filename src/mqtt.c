@@ -54,6 +54,7 @@ typedef struct
     bool used;
     char *topic;
     char *payload;
+    bool retain;
 } mqtt_tx_buffer;
 
 #define MQTT_TX_BUFFERS 1024
@@ -195,7 +196,15 @@ error_t mqtt_sendBoxEvent(const char *eventname, const char *content, client_ctx
     }
 
     char *topic = custom_asprintf("%%s/%s", eventname);
-    ha_transmit_topic(ha_box, topic, content);
+    /* what the box shows: Home Assistant has it at once after a restart, of itself or of teddyCloud */
+    if (!osStrcmp(eventname, "ContentPicture") || !osStrcmp(eventname, "ContentTitle"))
+    {
+        ha_transmit_topic_retained(ha_box, topic, content);
+    }
+    else
+    {
+        ha_transmit_topic(ha_box, topic, content);
+    }
     osFreeMem(topic);
     return NO_ERROR;
 }
@@ -245,9 +254,10 @@ void mqttTestPublishCallback(MqttClientContext *context,
  *
  * @param item_topic The topic of the MQTT message.
  * @param content The content (payload) of the MQTT message.
+ * @param retain The broker keeps the message for clients that subscribe later.
  * @return Returns true if the message was successfully queued or is already in the queue, otherwise false.
  */
-bool mqtt_publish(const char *item_topic, const char *content)
+static bool mqtt_queue(const char *item_topic, const char *content, bool retain)
 {
     int entries = 0;
     bool success = false;
@@ -266,6 +276,7 @@ bool mqtt_publish(const char *item_topic, const char *content)
             /* new content to send */
             mqtt_tx_buffers[pos].topic = strdup(item_topic);
             mqtt_tx_buffers[pos].payload = strdup(content);
+            mqtt_tx_buffers[pos].retain = retain;
             mqtt_tx_buffers[pos].used = true;
             success = true;
             break;
@@ -294,6 +305,16 @@ bool mqtt_publish(const char *item_topic, const char *content)
     mutex_unlock(MUTEX_MQTT_TX_BUFFER);
 
     return success;
+}
+
+bool mqtt_publish(const char *item_topic, const char *content)
+{
+    return mqtt_queue(item_topic, content, false);
+}
+
+bool mqtt_publish_retained(const char *item_topic, const char *content)
+{
+    return mqtt_queue(item_topic, content, true);
 }
 
 bool mqtt_subscribe(const char *item_topic)
@@ -620,7 +641,7 @@ void mqtt_thread(void *arg)
         {
             if (mqtt_tx_buffers[pos].used)
             {
-                mqttClientPublish(&mqtt_context, mqtt_tx_buffers[pos].topic, mqtt_tx_buffers[pos].payload, osStrlen(mqtt_tx_buffers[pos].payload), settings_get_unsigned("mqtt.qosLevel"), false, NULL);
+                mqttClientPublish(&mqtt_context, mqtt_tx_buffers[pos].topic, mqtt_tx_buffers[pos].payload, osStrlen(mqtt_tx_buffers[pos].payload), settings_get_unsigned("mqtt.qosLevel"), mqtt_tx_buffers[pos].retain, NULL);
                 osFreeMem(mqtt_tx_buffers[pos].topic);
                 osFreeMem(mqtt_tx_buffers[pos].payload);
                 mqtt_tx_buffers[pos].used = false;

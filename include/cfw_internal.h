@@ -113,6 +113,7 @@ typedef struct
     bool helloValid;
     uint32_t lastSequence;
     time_t lastLogTime;
+    bool offline; /* reported as offline after CFW_ONLINE_TIMEOUT, until its next record */
     cfw_known_t *known;
     size_t knownCount;
     size_t knownSize;
@@ -240,6 +241,7 @@ typedef struct
 bool cfw_purge(cfw_purge_result_t *result);
 /* a purge shortly after the start and once a day */
 void cfw_purge_loop(void);
+void cfw_offline_loop(void);
 
 uint32_t cfw_firmware_choose(settings_t *settings, const cfw_box_t *box, uint32_t currentVersion);
 /* the platform of the images a box takes: "esp32" for a box with the ESP32-S3, else "cc3200" */

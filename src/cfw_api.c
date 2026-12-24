@@ -902,6 +902,25 @@ static error_t send_play_result(HttpConnection *connection, uint_t statusCode, c
     return send_json(connection, json, statusCode);
 }
 
+/* the encoder of a URL starts with the play command rather than with the box's request; not while the box
+   plays, as it then refuses the command and goes on with what it has */
+static bool prepare_stream(settings_t *settings, const uint8_t args[8])
+{
+    cfw_lock();
+    cfw_box_t *box = cfw_box_get(settings);
+    bool idle = box != NULL && cfw_box_online(box) && box->statusValid && box->status[0] < 2;
+    cfw_unlock();
+    if (!idle)
+    {
+        return false;
+    }
+    char ruid[17];
+    cfw_format_ruid(cfw_ruid_from_bytes(args), ruid);
+    client_ctx_t ctx = {.settings = settings, .state = get_toniebox_state_id(settings->internal.overlayNumber)};
+    stream_ram_prepare(&ctx, ruid);
+    return true;
+}
+
 error_t handleApiCfwRemote(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)
 {
     if (!get_settings()->cfw.enabled)
@@ -921,6 +940,7 @@ error_t handleApiCfwRemote(HttpConnection *connection, const char_t *uri, const 
     const char *file = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(json, "file"));
     const char *url = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(json, "url"));
     bool virtualTonie = command == CFW_CMD_PLAY && (file != NULL || url != NULL);
+    bool playsUrl = command == CFW_CMD_PLAY && file == NULL && url != NULL;
     uint_t status = command < 0 ? 400 : 200;
     if (command == CFW_CMD_PLAY && file != NULL)
     {
@@ -945,7 +965,14 @@ error_t handleApiCfwRemote(HttpConnection *connection, const char_t *uri, const 
         }
     }
 
+    stream_ctx_t *stream_ctx = &get_toniebox_state_id(settings->internal.overlayNumber)->box.stream_ctx;
+    /* before the command is queued: the box must not ask first */
+    bool prepared = playsUrl && prepare_stream(settings, args);
     status = cfw_remote_send(settings, (uint8_t)command, args, argsLength, message, sizeof(message));
+    if ((prepared && status != 200) || command == CFW_CMD_STOP)
+    {
+        stream_ram_cancel(stream_ctx, NULL);
+    }
     if (virtualTonie)
     {
         return send_play_result(connection, status, message, args);

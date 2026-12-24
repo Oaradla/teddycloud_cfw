@@ -15,6 +15,7 @@
 #include "mutex_manager.h"
 #include "os_port.h"
 #include "server_helpers.h"
+#include "stream_ram.h"
 #include "toniebox_state.h"
 
 #define CFW_ANSWER_LIMIT 1024
@@ -1626,6 +1627,7 @@ void cfw_rtnl_record(client_ctx_t *client_ctx, const TonieRtnlLog2 *log2)
     uint32_t build = 0;
     cfw_battery_model_t *loadedModel = NULL;
     uint64_t resumeConflict = 0;
+    uint64_t refusedRuid = 0;
     char conflictBoxes[CFW_RESUME_BRANCHES][CFW_RESUME_BOX_ID];
     size_t conflictBoxCount = 0;
 
@@ -1766,6 +1768,10 @@ void cfw_rtnl_record(client_ctx_t *client_ctx, const TonieRtnlLog2 *log2)
             {
                 box->remoteRuid = box->playRuid;
             }
+            else if (box->lastCommand == CFW_CMD_PLAY)
+            {
+                refusedRuid = box->playRuid;
+            }
             eventName = "cfw-result";
             osSnprintf(event, sizeof(event), "{\"box\":\"%s\",\"command\":%" PRIu32 ",\"result\":%" PRIu32 "}", box->id, box->lastCommand, box->lastResult);
         }
@@ -1869,6 +1875,13 @@ void cfw_rtnl_record(client_ctx_t *client_ctx, const TonieRtnlLog2 *log2)
     if (goodbye)
     {
         tbs_reset(client_ctx);
+    }
+    if (refusedRuid != 0)
+    {
+        /* the box will not ask for the stream prepared with the command */
+        char text[17];
+        cfw_format_ruid(refusedRuid, text);
+        stream_ram_cancel(&client_ctx->state->box.stream_ctx, text);
     }
     if (resumeConflict != 0)
     {

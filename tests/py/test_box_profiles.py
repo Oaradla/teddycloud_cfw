@@ -14,6 +14,7 @@ import json
 import os
 import sys
 import time
+import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -151,6 +152,31 @@ def test_server_answers_the_real_client_hello(captured):
     assert flight.ske_curve in offered["groups"]
     assert flight.ske_sigalg in offered["sigalgs"]
     assert tls.cert_verify in flight.cert_request_sigalgs
+
+
+def set_setting(name, value):
+    with urllib.request.urlopen(urllib.request.Request(f"{BASE.geturl()}/api/settings/set/{name}", str(value).lower().encode(), method="POST"), timeout=10) as r:
+        assert r.status == 200
+
+
+def reset_setting(name):
+    with urllib.request.urlopen(urllib.request.Request(f"{BASE.geturl()}/api/settings/reset/{name}", b"", method="POST"), timeout=10) as r:
+        assert r.status == 200
+
+
+def test_fast_tls_only_changes_the_cc3200_box(captured):
+    """cfw.fast_tls: the CC3200 box gets the RSA key exchange and connects with it, the ESP32 box keeps its suite"""
+    tls = captured.profile.tls
+    for name in ("cfw.enabled", "cfw.fast_tls"):
+        set_setting(name, True)
+    try:
+        flight = tls_hello.server_flight(BASE.hostname, HTTPS_API_PORT, tls.client_hello)
+        assert flight.alert is None
+        assert flight.cipher == (0x0035 if captured.profile.name.lower() == "cc3200" else tls.cipher)
+        assert captured.openssl_request("GET", "/v1/time").startswith(b"HTTP/1.1 200 ")
+    finally:
+        for name in ("cfw.enabled", "cfw.fast_tls"):
+            reset_setting(name)
 
 
 def test_handshake_with_the_box_signature_algorithms(captured):

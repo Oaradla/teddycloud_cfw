@@ -468,6 +468,7 @@ typedef struct
     bool force_box_settings;
     bool setup_page_update;
     bool global_resume;
+    bool fast_tls;
     char *event_image;
     char *stream_image;
     uint32_t event_notice_language;

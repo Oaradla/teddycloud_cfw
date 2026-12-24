@@ -49,6 +49,7 @@
 #include "http/mime.h"
 #include "http/ssi.h"
 #include "debug.h"
+#include "tls_adapter.h"
 #include "error_text.h"
 
 //Check TCP/IP stack configuration
@@ -458,10 +459,12 @@ void httpConnectionTask(void *param)
             }
 
             //Establish a secure session
+            systime_t tlsStart = osGetSystemTime();
             error = tlsConnect(connection->tlsContext);
             //Any error to report?
             if(error)
                break;
+            tls_log_session(connection->tlsContext, osGetSystemTime() - tlsStart);
 
             //End of exception handling block
          } while(0);

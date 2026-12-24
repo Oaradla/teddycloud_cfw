@@ -584,3 +584,11 @@ error_t tlsParseCertificateList(TlsContext *context, const uint8_t *p, size_t le
     tlsFreeMem(certInfo);
     return error;
 }
+
+void tls_log_session(TlsContext *context, systime_t duration)
+{
+    if (tlsGetServerName(context)[0] == '\0')
+    {
+        TRACE_INFO("TLS handshake took %" PRIu32 " ms, cipher suite 0x%04" PRIX16 "\r\n", (uint32_t)duration, context->cipherSuite.identifier);
+    }
+}

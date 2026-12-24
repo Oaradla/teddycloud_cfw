@@ -947,6 +947,121 @@ def test_stream_of_a_url_continues_from_ram_after_a_broken_connection(box, box_i
         reset_setting("encode.stream_in_ram")
 
 
+class RecordedSource:
+    """an audio URL that notes when it was fetched"""
+
+    def __init__(self, seconds=3):
+        audio = io.BytesIO()
+        with wave.open(audio, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(48000)
+            w.writeframes(os.urandom(48000 * 2 * seconds))
+        self.fetches = fetches = []
+        self.fail = fail = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                fetches.append(time.monotonic())
+                if fail:
+                    fail.pop()
+                    self.send_error(503)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Content-Length", str(len(audio.getvalue())))
+                self.end_headers()
+                try:
+                    self.wfile.write(audio.getvalue())
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/track.wav"
+
+
+def report_state(box, box_id, start, state):
+    box.rtnl(cfw.record(cfw.FUNC_STATUS, struct.pack("<9I", state, 0, 0, 0, 0, 0, 6 | (15 << 8), 0, 0), **start.next()))
+    name = ["idle", "idleWithFigure", "playing"][state]
+    wait_until(lambda: (api_json("GET", f"/api/cfw/status?overlay={box_id}")[1].get("status") or {}).get("state") == name)
+
+
+def play_url(box_id, url):
+    status, text = api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "url": url})
+    assert status == 200, text
+    return json.loads(text)["ruid"].upper()
+
+
+def test_stream_of_a_url_is_prepared_with_the_play_command(box, box_id, start):
+    """the encoder starts with the command, not with the box's request seconds later: the request gets the whole
+    stream from its start, from the one fetch, without the wait of encode.ffmpeg_stream_buffer_ms"""
+    source = RecordedSource()
+    set_setting("encode.ffmpeg_stream_buffer_ms", 3000)
+    sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL | CAP_RAM_STREAM, **start.next()), keep_open=True)
+    try:
+        report_state(box, box_id, start, 0)
+        ruid = play_url(box_id, source.url)
+        wait_until(lambda: len(source.fetches) == 1, timeout=5)
+        time.sleep(1.5)
+        begin = time.monotonic()
+        status, body = kept_connection_request(box, f"/v1/content/{ruid}")
+        assert time.monotonic() - begin < 2.5
+        assert status == 200 and len(source.fetches) == 1
+        flags = ogg_pages(body[4096:])
+        assert flags[0] & 0x02 and flags[-1] & 0x04
+        assert ogg_granule(body[-4096:]) >= int(2.5 * 48000)
+    finally:
+        sock.close()
+        source.server.shutdown()
+        reset_setting("encode.ffmpeg_stream_buffer_ms")
+
+
+def test_stream_of_a_url_is_not_prepared_while_the_box_plays(box, box_id, start):
+    """a playing box refuses the command: its stream goes on"""
+    source = RecordedSource()
+    sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL | CAP_RAM_STREAM, **start.next()), keep_open=True)
+    try:
+        report_state(box, box_id, start, 2)
+        play_url(box_id, source.url)
+        time.sleep(1.5)
+        assert source.fetches == []
+    finally:
+        sock.close()
+        source.server.shutdown()
+
+
+def test_stream_prepared_in_vain_starts_again_with_the_request(box, box_id, start):
+    """a source that failed when the command came, and a command the box was told to stop: the request of the box
+    still gets the whole stream"""
+    set_setting("encode.ffmpeg_stream_buffer_ms", 0)
+    sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL | CAP_RAM_STREAM, **start.next()), keep_open=True)
+    source = RecordedSource()
+    try:
+        report_state(box, box_id, start, 0)
+        source.fail.append(True)
+        ruid = play_url(box_id, source.url)
+        wait_until(lambda: len(source.fetches) == 1, timeout=5)
+        time.sleep(1)
+        status, body = kept_connection_request(box, f"/v1/content/{ruid}")
+        assert status == 200 and len(source.fetches) == 2
+        assert ogg_granule(body[-4096:]) >= int(2.5 * 48000)
+
+        ruid = play_url(box_id, source.url)
+        wait_until(lambda: len(source.fetches) == 3, timeout=5)
+        assert api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "stop"})[0] == 200
+        status, body = kept_connection_request(box, f"/v1/content/{ruid}")
+        assert status == 200 and len(source.fetches) == 4
+        assert ogg_granule(body[-4096:]) >= int(2.5 * 48000)
+    finally:
+        sock.close()
+        source.server.shutdown()
+        reset_setting("encode.ffmpeg_stream_buffer_ms")
+
+
 def test_box_reports_whether_it_plays_streams_from_ram(box, box_id, start):
     """a box with capability bit 15 plays content answered with no-store from RAM only: the status and the box
     list say so, for a box without the bit not, nor for a box whose CFW is switched off"""

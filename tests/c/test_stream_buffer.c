@@ -118,12 +118,13 @@ void test_stream_buffer_writer_stops(void)
 
     /* a connection attached that does not read (a paused box): the writer waits on, until it detaches */
     sb = stream_buffer_create(2 * BLOCK, BLOCK, 50);
-    assert(stream_buffer_append(sb, data, 2 * BLOCK, &active) == NO_ERROR);
+    assert(stream_buffer_append(sb, data, BLOCK, &active) == NO_ERROR);
+    assert(stream_buffer_append(sb, data, BLOCK, &active) == NO_ERROR);
     stream_buffer_attach(sb);
     shared = sb;
     pthread_t thread;
-    assert(pthread_create(&thread, NULL, detach_later, NULL) == 0);
     systime_t t0 = osGetSystemTime();
+    assert(pthread_create(&thread, NULL, detach_later, NULL) == 0);
     assert(stream_buffer_append(sb, data, 1, &active) == ERROR_TIMEOUT);
     assert(osGetSystemTime() - t0 >= 200);
     pthread_join(thread, NULL);

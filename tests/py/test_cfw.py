@@ -1008,7 +1008,8 @@ def test_stream_of_a_url_is_prepared_with_the_play_command(box, box_id, start):
         wait_until(lambda: len(source.fetches) == 1, timeout=5)
         time.sleep(1.5)
         begin = time.monotonic()
-        status, body = kept_connection_request(box, f"/v1/content/{ruid}")
+        # in lower case, as the box asks: the prepared stream has its RUID in upper case
+        status, body = kept_connection_request(box, f"/v1/content/{ruid.lower()}")
         assert time.monotonic() - begin < 2.5
         assert status == 200 and len(source.fetches) == 1
         flags = ogg_pages(body[4096:])

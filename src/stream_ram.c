@@ -239,7 +239,8 @@ error_t stream_ram_serve(HttpConnection *connection, client_ctx_t *client_ctx, t
     stream_ram_t *ram = NULL;
     bool_t past_end = FALSE;
     mutex_lock(MUTEX_STREAM_RAM);
-    if (stream_ctx->ram != NULL && !osStrcmp(stream_ctx->ram->ruid, ruid) && offset < size &&
+    /* the box asks in lower case, a stream prepared for a play command has its RUID in upper case */
+    if (stream_ctx->ram != NULL && !osStrcasecmp(stream_ctx->ram->ruid, ruid) && offset < size &&
         stream_buffer_holds(stream_ctx->ram->buffer, offset) &&
         /* one prepared in vain, such as from a source that was not ready yet, starts again */
         (stream_ctx->ram->served || !stream_ctx->ram->quit || stream_ctx->ram->error == NO_ERROR))

@@ -17,6 +17,7 @@
 #include "server_helpers.h"
 
 #include "toniefile.h"
+#include "stream_ram.h"
 #include "toniesJson.h"
 #include "tonie_audio_playlist.h"
 #include "libraryMeta.h"
@@ -377,6 +378,13 @@ error_t handleCloudLog(HttpConnection *connection, const char_t *uri, const char
     return httpWriteResponse(connection, NULL, 0, false);
 }
 
+/* a virtual tonie of the remote control that the box still holds on its card, but that TeddyCloud
+   deleted: loading it would create it again */
+static bool virtual_tonie_deleted(const char *ruid, settings_t *settings)
+{
+    return cfw_is_virtual_ruid(ruid) && !cfw_content_known(ruid, settings);
+}
+
 error_t handleCloudClaim(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)
 {
     error_t ret = NO_ERROR;
@@ -401,6 +409,14 @@ error_t handleCloudClaim(HttpConnection *connection, const char_t *uri, const ch
     mqtt_sendBoxEvent("LastCloudClaimTime", current_time, client_ctx);
     setLastRuid(ruid, client_ctx->settingsNoOverlay);
 
+    if (virtual_tonie_deleted(ruid, client_ctx->settings))
+    {
+        TRACE_INFO(" >> virtual tonie %s no longer known, nothing created\r\n", ruid);
+        httpPrepareHeader(connection, NULL, 0);
+        connection->response.statusCode = 204;
+        return httpWriteResponse(connection, NULL, 0, false);
+    }
+
     tonie_info_t *tonieInfo;
     tonieInfo = getTonieInfoFromRuid(ruid, true, client_ctx->settings);
 
@@ -413,9 +429,10 @@ error_t handleCloudClaim(HttpConnection *connection, const char_t *uri, const ch
     {
         dumpRuidAuth(&tonieInfo->json, ruid, token);
     }
-    if (tonieInfo->json.hide || !tonieInfo->json.claimed)
+    /* a tag the box uses shows again, but not a virtual tonie of the remote control: it stays hidden */
+    if ((tonieInfo->json.hide && !cfw_is_virtual_ruid(ruid)) || !tonieInfo->json.claimed)
     {
-        tonieInfo->json.hide = false;
+        tonieInfo->json.hide = tonieInfo->json.hide && cfw_is_virtual_ruid(ruid);
         tonieInfo->json.claimed = true;
         tonieInfo->json._updated = true;
     }
@@ -539,7 +556,7 @@ tonie_info_t *getTonieInfoForRequest(HttpConnection *connection, const char_t *u
     {
         dumpRuidAuth(&tonieInfo->json, ruid, token);
     }
-    if (tonieInfo->json.hide)
+    if (tonieInfo->json.hide && !cfw_is_virtual_ruid(ruid))
     {
         tonieInfo->json.hide = false;
         tonieInfo->json._updated = true;
@@ -713,18 +730,49 @@ error_t handleCloudContentExt(HttpConnection *connection, const char_t *uri, con
     uint8_t *token = connection->private.authentication_token;
 
     bool can_use_cloud = !(!client_ctx->settings->cloud.enabled || (api == V2_CONTENT && !client_ctx->settings->cloud.enableV2Content) || (tonieInfo->json.nocloud && !tonieInfo->json.cloud_override));
-    if (tonieInfo->json._source_type == CT_SOURCE_STREAM)
+    if (tonieInfo->json._source_type == CT_SOURCE_STREAM && stream_ram_wanted(client_ctx->settings, ruid))
     {
+        /* nothing of the audio in a file: a stream source may forbid keeping its audio on a disk */
+        error = stream_ram_serve(connection, client_ctx, tonieInfo, ruid);
+        freeTonieInfo(tonieInfo);
+        return error;
+    }
+    else if (tonieInfo->json._source_type == CT_SOURCE_STREAM)
+    {
+        stream_ram_stop(&client_ctx->state->box.stream_ctx, TRUE);
         char *streamFileRel = &tonieInfo->json._streamFile[osStrlen(client_ctx->settings->internal.datadirfull)];
         TRACE_INFO("Serve streaming content from %s\r\n", tonieInfo->json._source_resolved);
         connection->response.keepAlive = true;
 
         ffmpeg_stream_ctx_t ffmpeg_ctx;
         ffmpeg_ctx.append = (connection->request.Range.start != 0);
-        ffmpeg_ctx.sweep = client_ctx->settings->encode.ffmpeg_sweep_startup_buffer;
+        /* the stream of a URL the remote control plays starts at the start of a track, and the burst of its
+         * start is the track rather than the prebuffer of a webradio */
+        bool sweep = client_ctx->settings->encode.ffmpeg_sweep_startup_buffer && !cfw_is_virtual_ruid(ruid);
+        ffmpeg_ctx.sweep = sweep;
         ffmpeg_ctx.source = tonieInfo->json._source_resolved;
         ffmpeg_ctx.skip_seconds = tonieInfo->json.skip_seconds;
         ffmpeg_ctx.targetFile = tonieInfo->json._streamFile;
+
+        /* a box resumes a stream after the connection ended before the announced size: the rest of a stream
+         * whose source ended is in its file, which must not be encoded again from the source */
+        uint32_t ended_size = 0;
+        if (connection->request.Range.start != 0 && !connection->private.client_ctx.skip_taf_header &&
+            toniefile_stream_ended(tonieInfo->json._streamFile, &ended_size))
+        {
+            if (connection->request.Range.start >= ended_size)
+            {
+                httpPrepareHeader(connection, NULL, 0);
+                connection->response.statusCode = 416;
+                error = httpWriteResponse(connection, NULL, 0, false);
+            }
+            else
+            {
+                error = httpExtSendResponseStream(connection, streamFileRel, false);
+            }
+            freeTonieInfo(tonieInfo);
+            return error;
+        }
 
         stream_ctx_t *stream_ctx = &client_ctx->state->box.stream_ctx;
         stream_ctx->active = false;
@@ -755,7 +803,7 @@ error_t handleCloudContentExt(HttpConnection *connection, const char_t *uri, con
         }
         if (stream_ctx->error == NO_ERROR)
         {
-            if (!force_restart && client_ctx->settings->encode.ffmpeg_sweep_startup_buffer)
+            if (!force_restart && sweep)
             {
                 osDelayTask(client_ctx->settings->encode.ffmpeg_sweep_delay_ms);
             }
@@ -766,6 +814,8 @@ error_t handleCloudContentExt(HttpConnection *connection, const char_t *uri, con
 
             osDelayTask(delay);
             error_t response_error = httpExtSendResponseStream(connection, streamFileRel, true);
+            /* the stream ends before the size it was announced with: only the end of the connection tells the box */
+            connection->response.keepAlive = false;
             if (response_error)
             {
                 TRACE_ERROR(" >> file %s not available or not send, error=%s...\r\n", tonieInfo->contentPath, error2text(response_error));
@@ -786,6 +836,7 @@ error_t handleCloudContentExt(HttpConnection *connection, const char_t *uri, con
     {
         // TODO: Add MUTEX on tonieInfo->json._tap._filepath_resolved
 
+        stream_ram_stop(&client_ctx->state->box.stream_ctx, TRUE);
         TRACE_INFO("Serve streaming TAP %s from %s\r\n", tonieInfo->contentPath, tonieInfo->json._source_resolved);
         char *streamFileRel = &tonieInfo->contentPath[osStrlen(client_ctx->settings->internal.datadirfull)];
         connection->response.keepAlive = true;
@@ -1082,6 +1133,15 @@ void process_freshness_check(client_ctx_t *client_ctx, TonieFreshnessCheckReques
 
     for (uint16_t i = 0; i < freshReq->n_tonie_infos; i++)
     {
+        char virtualRuid[17];
+        osSprintf(virtualRuid, "%016" PRIX64, bswap_64(freshReq->tonie_infos[i]->uid));
+        if (virtual_tonie_deleted(virtualRuid, settings))
+        {
+            /* marked outdated, so the box frees its copy first when it needs room */
+            TRACE_INFO("  uid: %016" PRIX64 ", deleted virtual tonie, marked outdated\r\n", freshReq->tonie_infos[i]->uid);
+            freshResp->tonie_marked[freshResp->n_tonie_marked++] = freshReq->tonie_infos[i]->uid;
+            continue;
+        }
         uint32_t boxAudioId = freshReq->tonie_infos[i]->audio_id;
         tonie_info_t *tonieInfo;
         tonieInfo = getTonieInfoFromUid(freshReq->tonie_infos[i]->uid, false, settings);

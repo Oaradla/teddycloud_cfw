@@ -14,7 +14,7 @@
  * chooses one; until then each box keeps its own position. A box that played
  * on after its position lost that choice goes apart from the chosen one.
  *
- * Pure logic without teddyCloud dependencies, so that it can be tested on its
+ * Pure logic without TeddyCloud dependencies, so that it can be tested on its
  * own.
  */
 #include <stdbool.h>

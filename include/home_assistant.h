@@ -123,5 +123,7 @@ void ha_add(t_ha_info *ha_info, t_ha_entity *entity);
 void ha_received(t_ha_info *ha_info, char *topic, const char *payload);
 void ha_transmit(t_ha_info *ha_info, const t_ha_entity *entity, const char *value);
 void ha_transmit_topic(t_ha_info *ha_info, const char *stat_t, const char *value);
+/* the broker keeps the value for clients that subscribe later */
+void ha_transmit_topic_retained(t_ha_info *ha_info, const char *stat_t, const char *value);
 int ha_parse_index(t_ha_info *ha_info, const char *options, const char *message);
 void ha_get_index(t_ha_info *ha_info, const char *options, int index, char *text);

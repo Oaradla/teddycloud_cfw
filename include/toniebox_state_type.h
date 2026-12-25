@@ -45,6 +45,7 @@ typedef struct
     uint32_t volumeLevel;
     uint32_t volumedB;
     stream_ctx_t stream_ctx;
+    bool content_sent; /* a title and picture went out since the server started */
 } toniebox_state_box_t;
 
 typedef struct
@@ -53,6 +54,8 @@ typedef struct
     bool valid;
     uint32_t audio_id;
     bool custom;
+    bool stream; /* plays the hidden tonie of a URL (cfw_is_stream_ruid) */
+    bool event;  /* an event tag is on the box: it runs its actions and plays nothing */
 } toniebox_state_tag_t;
 
 typedef struct

@@ -1,7 +1,10 @@
 #include "toniebox_state.h"
 #include "cfw.h"
+#include "stream_ram.h"
 #include "settings.h"
 #include "server_helpers.h"
+#include "handler_rtnl.h"
+#include "toniesJson.h"
 
 static toniebox_state_t Box_State_Overlay[MAX_OVERLAYS];
 
@@ -22,6 +25,50 @@ toniebox_state_t *get_toniebox_state_id(uint8_t id)
     return &Box_State_Overlay[id];
 }
 
+void tbs_content(client_ctx_t *client_ctx, const char *title, const char *picture)
+{
+    char *url = absolute_url(picture);
+    mqtt_sendBoxEvent("ContentTitle", title, client_ctx);
+    mqtt_sendBoxEvent("ContentPicture", url, client_ctx);
+    osFreeMem(url);
+    client_ctx->state->box.content_sent = true;
+}
+
+/* nothing plays: an event tag on the box, else the box itself, or the empty picture as long as its model is not set */
+static void content_idle(client_ctx_t *client_ctx)
+{
+    if (client_ctx->state->tag.event)
+    {
+        tbs_content(client_ctx, "Event-Tag", client_ctx->settings->cfw.event_image);
+        return;
+    }
+    char *picture = tonieboxes_picture(client_ctx->settings->boxModel);
+    tbs_content(client_ctx, "", picture != NULL ? picture : "/img_empty.png");
+    osFreeMem(picture);
+}
+
+void tbs_reset(client_ctx_t *client_ctx)
+{
+    client_ctx->state->tag.event = false;
+    tbs_playback(client_ctx, TBS_PLAYBACK_STOPPED);
+}
+
+void tbs_offline(client_ctx_t *client_ctx)
+{
+    client_ctx->state->tag.event = false;
+    mqtt_sendBoxEvent("Playback", "OFF", client_ctx);
+    content_idle(client_ctx);
+}
+
+void tbs_online_again(client_ctx_t *client_ctx)
+{
+    if (client_ctx->state->tag.audio_id != 0)
+    {
+        mqtt_sendBoxEvent("Playback", "ON", client_ctx);
+        rtnl_content(client_ctx, client_ctx->state->tag.audio_id);
+    }
+}
+
 void tbs_tag_placed(client_ctx_t *client_ctx, uint64_t uid, bool valid)
 {
     client_ctx->state->tag.uid = uid;
@@ -38,6 +85,13 @@ void tbs_tag_placed(client_ctx_t *client_ctx, uint64_t uid, bool valid)
 
     mqtt_sendBoxEvent(valid ? "TagValid" : "TagInvalid", cuid, client_ctx);
     mqtt_sendBoxEvent(!valid ? "TagValid" : "TagInvalid", "", client_ctx);
+
+    client_ctx->state->tag.event = valid && cfw_runs_event_tag(client_ctx->settings, uid);
+    if (client_ctx->state->tag.event)
+    {
+        mqtt_sendBoxEvent("Playback", "OFF", client_ctx);
+        content_idle(client_ctx);
+    }
 }
 
 void tbs_tag_removed(client_ctx_t *client_ctx, uint64_t uid, bool valid)
@@ -54,6 +108,15 @@ void tbs_tag_removed(client_ctx_t *client_ctx, uint64_t uid, bool valid)
 
     mqtt_sendBoxEvent(valid ? "TagValid" : "TagInvalid", cuid, client_ctx);
     mqtt_sendBoxEvent(!valid ? "TagValid" : "TagInvalid", "", client_ctx);
+
+    if (client_ctx->state->tag.event)
+    {
+        /* the box reports no end of a playback for it */
+        client_ctx->state->tag.event = false;
+        client_ctx->state->tag.valid = false;
+        client_ctx->state->tag.uid = 0;
+        content_idle(client_ctx);
+    }
 }
 
 void tbs_knock(client_ctx_t *client_ctx, bool forward)
@@ -74,6 +137,11 @@ void tbs_playback(client_ctx_t *client_ctx, toniebox_state_playback_t playback)
     case TBS_PLAYBACK_STARTING:
         sse_sendEvent("playback", "starting", true);
         mqtt_sendBoxEvent("Playback", "OFF", client_ctx);
+        if (client_ctx->state->tag.event)
+        {
+            break; /* it only runs its actions */
+        }
+        /* fall through */
     case TBS_PLAYBACK_STARTED:
         sse_sendEvent("playback", "started", true);
         mqtt_sendBoxEvent("Playback", "ON", client_ctx);
@@ -83,18 +151,22 @@ void tbs_playback(client_ctx_t *client_ctx, toniebox_state_playback_t playback)
         {
             client_ctx->state->box.stream_ctx.active = false;
         }
+        /* the stream prepared for a play command is not the one that stopped */
+        if (client_ctx->state->tag.valid && !stream_ram_prepared(&client_ctx->state->box.stream_ctx))
+        {
+            /* a stream in RAM is not continued after its playback stopped: its audio goes from memory */
+            stream_ram_stop(&client_ctx->state->box.stream_ctx, TRUE);
+        }
         client_ctx->state->tag.audio_id = 0;
         client_ctx->state->tag.valid = false;
         client_ctx->state->tag.uid = 0;
+        client_ctx->state->tag.stream = false;
 
         sse_sendEvent("playback", "stopped", true);
         mqtt_sendBoxEvent("Playback", "OFF", client_ctx);
         mqtt_sendBoxEvent("TagValid", "", client_ctx);
         mqtt_sendBoxEvent("ContentAudioId", "", client_ctx);
-        mqtt_sendBoxEvent("ContentTitle", "", client_ctx);
-        char *url = custom_asprintf("%s/img_empty.png", settings_get_string("core.host_url"));
-        mqtt_sendBoxEvent("ContentPicture", url, client_ctx);
-        osFreeMem(url);
+        content_idle(client_ctx);
         break;
     default:
         break;
@@ -125,6 +197,11 @@ void tbs_playback_file(client_ctx_t *client_ctx, char *filepath)
         return;
     }
 
+    /* a stream is played without a tag: only the path tells which content it is */
+    char ruid[17];
+    osSnprintf(ruid, sizeof(ruid), "%s%s", dir, file);
+    client_ctx->state->tag.stream = cfw_is_stream_ruid(ruid, client_ctx->settings);
+
     if (strncmp(dir, "0000000", 7) == 0)
     {
         if (strncmp(file, "000000", 6) == 0)
@@ -147,6 +224,13 @@ bool tbs_cmd_stop(uint8_t overlay_id)
         return false;
     }
     toniebox_state_t *state = get_toniebox_state_id(overlay_id);
+    if (stream_ram_running(&state->box.stream_ctx))
+    {
+        TRACE_INFO("Stopping active RAM stream on overlay %" PRIu8 "\r\n", overlay_id);
+        stream_ram_stop(&state->box.stream_ctx, TRUE);
+        sse_sendEvent("cmd", "stop", true);
+        return true;
+    }
     if (state->box.stream_ctx.active && !state->box.stream_ctx.quit)
     {
         TRACE_INFO("Stopping active stream on overlay %" PRIu8 "\r\n", overlay_id);

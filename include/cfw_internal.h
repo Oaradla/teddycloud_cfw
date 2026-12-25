@@ -15,6 +15,8 @@
 #define CFW_CAP_REMOTE (1 << 10)
 #define CFW_CAP_BATTERY (1 << 11)
 #define CFW_CAP_GLOBAL_RESUME (1 << 14)
+/* content answered with Cache-Control: no-store plays from RAM only, never from the box's SD card */
+#define CFW_CAP_RAM_STREAM (1 << 15)
 #define CFW_CAP_IDLE_TIMES (1 << 12)
 #define CFW_CAP_TEMPORARY (1 << 13)
 
@@ -28,6 +30,7 @@
 #define CFW_CMD_PREV 69
 #define CFW_CMD_VOLUME 70
 #define CFW_CMD_PLAY 71
+#define CFW_CMD_STATUS 72
 #define CFW_CMD_UPDATE_CHECK 73
 #define CFW_CMD_POSITION 74
 
@@ -110,6 +113,7 @@ typedef struct
     bool helloValid;
     uint32_t lastSequence;
     time_t lastLogTime;
+    bool offline; /* reported as offline after CFW_ONLINE_TIMEOUT, until its next record */
     cfw_known_t *known;
     size_t knownCount;
     size_t knownSize;
@@ -117,6 +121,7 @@ typedef struct
     uint64_t applyRuid; /* the settings file sent last with command 64 */
     uint64_t playRuid;   /* the content sent last with command 71 */
     uint64_t remoteRuid; /* the content command 71 started, while the box plays it */
+    uint64_t streamRuid; /* the virtual stream tonie of the last play with a URL, deleted at the next; kept in the box state */
     time_t lastSyncCheck;
     uint32_t syncUnanswered; /* command 6 sent without a freshness check since */
     bool syncStalled;        /* files are due but none fitted into the last answer */
@@ -166,13 +171,13 @@ typedef struct
     uint32_t size;
     char platform[8];      /* "cc3200" or "esp32" */
     bool original;         /* the original firmware of the ESP32 box, for the return */
-    char patches[128];     /* what teddyCloud changed in an original image */
+    char patches[128];     /* what TeddyCloud changed in an original image */
     uint32_t page;         /* the setup page that came with the image (the value of item 7), 0: none */
     char pageLabel[32];    /* its version: its cfw-page-version meta, else the image's version */
     char pageRequires[32]; /* the firmware it needs at least: its cfw-page-requires meta, "" when it names none */
 } cfw_image_t;
 
-/* teddyCloud's patches of an original ESP32 image: hosts replaced by host, the port; empty or 0: none */
+/* TeddyCloud's patches of an original ESP32 image: hosts replaced by host, the port; empty or 0: none */
 typedef struct
 {
     char host[65];
@@ -219,6 +224,24 @@ void cfw_format_ruid(uint64_t ruid, char text[17]);
 bool cfw_store_read_tag(uint64_t ruid, uint8_t *file, size_t *length);
 bool cfw_store_write_tag(uint64_t ruid, const uint8_t *file, size_t length);
 size_t cfw_store_list_tags(uint64_t **ruids);
+/* the virtual stream tonies of the boxes' last plays with a URL, from their box states */
+size_t cfw_stream_ruids(uint64_t **ruids);
+/* the files and the folder of a virtual tonie */
+void cfw_delete_virtual(settings_t *settings, uint64_t ruid);
+/* the audio id of a TAF or playlist of the library (lib://...), 0 without one */
+uint32_t cfw_library_audio_id(const char *source);
+
+typedef struct
+{
+    size_t stream;  /* virtual stream tonies no box played last */
+    size_t library; /* virtual tonies of library files gone or changed since */
+} cfw_purge_result_t;
+
+/* deletes the virtual tonies nothing needs any more; false when a purge runs already */
+bool cfw_purge(cfw_purge_result_t *result);
+/* a purge shortly after the start and once a day */
+void cfw_purge_loop(void);
+void cfw_offline_loop(void);
 
 uint32_t cfw_firmware_choose(settings_t *settings, const cfw_box_t *box, uint32_t currentVersion);
 /* the platform of the images a box takes: "esp32" for a box with the ESP32-S3, else "cc3200" */

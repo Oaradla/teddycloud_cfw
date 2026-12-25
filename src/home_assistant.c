@@ -191,7 +191,7 @@ void ha_publish(t_ha_info *ha_info)
 
         char *json_str = cJSON_PrintUnformatted(json_obj);
         cJSON_Delete(json_obj);
-        if (!mqtt_publish(mqtt_path, json_str))
+        if (!mqtt_publish_retained(mqtt_path, json_str))
         {
             TRACE_WARNING("[HA] publish failed\n");
         }
@@ -271,7 +271,7 @@ void ha_transmit(t_ha_info *ha_info, const t_ha_entity *entity, const char *valu
     }
 }
 
-void ha_transmit_topic(t_ha_info *ha_info, const char *stat_t, const char *value)
+static void transmit_topic(t_ha_info *ha_info, const char *stat_t, const char *value, bool retain)
 {
     if (!stat_t)
     {
@@ -281,10 +281,20 @@ void ha_transmit_topic(t_ha_info *ha_info, const char *stat_t, const char *value
     char item_topic[128];
     osSnprintf(item_topic, sizeof(item_topic), stat_t, ha_info->base_topic);
 
-    if (!mqtt_publish(item_topic, value))
+    if (!(retain ? mqtt_publish_retained(item_topic, value) : mqtt_publish(item_topic, value)))
     {
         TRACE_INFO("[HA] publish failed\n");
     }
+}
+
+void ha_transmit_topic(t_ha_info *ha_info, const char *stat_t, const char *value)
+{
+    transmit_topic(ha_info, stat_t, value, false);
+}
+
+void ha_transmit_topic_retained(t_ha_info *ha_info, const char *stat_t, const char *value)
+{
+    transmit_topic(ha_info, stat_t, value, true);
 }
 
 void ha_transmit_all(t_ha_info *ha_info)
@@ -307,7 +317,7 @@ void ha_setup(t_ha_info *ha_info)
     osSnprintf(ha_info->id, sizeof(ha_info->id), "teddyCloud");
     osSnprintf(ha_info->cu, sizeof(ha_info->cu), "%s", settings_get_string("core.host_url"));
     osSnprintf(ha_info->mf, sizeof(ha_info->mf), "Team RevvoX");
-    osSnprintf(ha_info->mdl, sizeof(ha_info->mdl), "teddyCloud");
+    osSnprintf(ha_info->mdl, sizeof(ha_info->mdl), "TeddyCloud");
     osSnprintf(ha_info->sw, sizeof(ha_info->sw), "%s (%s)", get_settings()->internal.version.id, get_settings()->internal.version.git_sha_short);
     osSnprintf(ha_info->hw, sizeof(ha_info->hw), "%s %s", get_settings()->internal.version.platform, get_settings()->internal.version.architecture);
 

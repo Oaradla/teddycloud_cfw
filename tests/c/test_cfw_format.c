@@ -288,3 +288,32 @@ void test_cfw_version_older(void)
     assert(!cfw_version_older("v5.233.0", "CFW_0.1.6"));
     assert(!cfw_version_older("CFW_0.1.5", ""));
 }
+
+static size_t ogg_page(uint8_t *out, uint64_t granule, size_t body)
+{
+    memset(out, 0, 27 + 1 + body);
+    memcpy(out, "OggS", 4);
+    for (int i = 0; i < 8; i++)
+    {
+        out[6 + i] = (uint8_t)(granule >> (8 * i));
+    }
+    out[26] = 1;
+    out[27] = (uint8_t)body;
+    return 27 + 1 + body;
+}
+
+void test_cfw_taf_block_granule(void)
+{
+    uint8_t block[4096];
+    uint64_t granule = 0;
+    memset(block, 0, sizeof(block));
+    size_t pos = ogg_page(block, 48000, 100);
+    pos += ogg_page(&block[pos], 96000, 200);
+    /* a page on which no packet ends does not count */
+    ogg_page(&block[pos], UINT64_MAX, 50);
+    assert(cfw_taf_block_granule(block, sizeof(block), &granule) && granule == 96000);
+    /* a page cut off by the end of the block is not read */
+    assert(cfw_taf_block_granule(block, 27 + 1 + 100 + 10, &granule) && granule == 48000);
+    memset(block, 0, sizeof(block));
+    assert(!cfw_taf_block_granule(block, sizeof(block), &granule));
+}

@@ -280,7 +280,7 @@ error_t handleReverseGeneric(HttpConnection *connection, const char_t *uri, cons
     cbr_ctx_t cbr_ctx;
     req_cbr_t cbr = getGenericCbr(connection, uri, queryString, API_NONE, &cbr_ctx, client_ctx);
 
-    char *userAgent = custom_asprintf("teddyCloud/%s", BUILD_VERSION);
+    char *userAgent = custom_asprintf("TeddyCloud/%s", BUILD_VERSION);
     cbr_ctx.user_agent = userAgent;
 
     if (cachePath)

@@ -15,6 +15,8 @@
 #include "mutex_manager.h"
 #include "os_port.h"
 #include "server_helpers.h"
+#include "stream_ram.h"
+#include "toniebox_state.h"
 
 #define CFW_ANSWER_LIMIT 1024
 #define CFW_SYNC_INTERVAL 30
@@ -35,6 +37,8 @@
 #define CFW_FUNC_BATTERY 32262
 #define CFW_FUNC_POSITION 32263
 #define CFW_FUNC_POSITION_QUERY 32264
+/* the farewell of a box before its network goes down: it goes off (1) or restarts (2) */
+#define CFW_FUNC_GOODBYE 32265
 /* a position query waits this long for the report of the box the figure still plays on */
 #define CFW_RESUME_WAIT 2
 
@@ -242,6 +246,19 @@ bool cfw_enabled(const settings_t *settings)
     return get_settings()->cfw.enabled && settings->cfw.enabled;
 }
 
+bool cfw_box_ram_stream(settings_t *settings)
+{
+    if (!cfw_enabled(settings))
+    {
+        return false;
+    }
+    cfw_lock();
+    cfw_box_t *box = cfw_box_get(settings);
+    bool ram = box != NULL && box->helloValid && (box->capabilities & CFW_CAP_RAM_STREAM);
+    cfw_unlock();
+    return ram;
+}
+
 bool cfw_tag_is_event(settings_t *settings, uint64_t ruid)
 {
     if (settings == NULL || !cfw_enabled(settings))
@@ -253,11 +270,62 @@ bool cfw_tag_is_event(settings_t *settings, uint64_t ruid)
     return cfw_store_read_tag(ruid, file, &length) && file[4] == CFW_TBS_KIND_EVENT;
 }
 
-/* library content the remote control plays without a tag: no tag ends so (their UIDs start with E0) */
+/* library content or a stream the remote control plays without a tag: no tag ends so (their UIDs start
+   with E0) */
 bool cfw_is_virtual_ruid(const char *ruid)
 {
     size_t len = osStrlen(ruid);
     return len == 16 && !osStrcasecmp(&ruid[8], CFW_VIRTUAL_RUID_SUFFIX);
+}
+
+bool cfw_content_known(const char *ruid, settings_t *settings)
+{
+    char text[17];
+    char *contentPath = NULL;
+    osStrncpy(text, ruid, sizeof(text) - 1);
+    text[sizeof(text) - 1] = '\0';
+    getContentPathFromCharRUID(text, &contentPath, settings);
+    char *jsonPath = contentPath ? custom_asprintf("%s.json", contentPath) : NULL;
+    bool known = jsonPath != NULL && fsFileExists(jsonPath);
+    osFreeMem(jsonPath);
+    osFreeMem(contentPath);
+    return known;
+}
+
+bool cfw_runs_event_tag(settings_t *settings, uint64_t uid)
+{
+    if (!cfw_enabled(settings))
+    {
+        return false;
+    }
+    cfw_lock();
+    cfw_box_t *box = cfw_box_get(settings);
+    bool runs = box != NULL && box->isCfw && (box->capabilities & CFW_CAP_EVENT_TAGS);
+    cfw_unlock();
+    uint64_t ruid = 0;
+    for (int i = 0; i < 8; i++)
+    {
+        ruid = (ruid << 8) | ((uid >> (8 * i)) & 0xFF);
+    }
+    return runs && cfw_tag_is_event(settings, ruid);
+}
+
+bool cfw_is_stream_ruid(const char *ruid, settings_t *settings)
+{
+    if (!cfw_is_virtual_ruid(ruid) || !cfw_content_known(ruid, settings))
+    {
+        return false;
+    }
+    char text[17];
+    osStrncpy(text, ruid, sizeof(text) - 1);
+    text[sizeof(text) - 1] = '\0';
+    tonie_info_t *info = getTonieInfoFromRuid(text, false, settings);
+    bool stream = info != NULL && info->json.source != NULL && osStrlen(info->json.source) > 0 && osStrncmp(info->json.source, "lib://", 6);
+    if (info != NULL)
+    {
+        freeTonieInfo(info);
+    }
+    return stream;
 }
 
 bool cfw_tag_is_event_ruid(settings_t *settings, const char *ruid)
@@ -429,6 +497,53 @@ static size_t list_tags(settings_t *settings, uint64_t **ruids)
     return count;
 }
 
+size_t cfw_stream_ruids(uint64_t **ruids)
+{
+    size_t count = 0;
+    size_t size = 0;
+    *ruids = NULL;
+    /* also the boxes that have not asked since the start, so every box state is read */
+    char *dir = cfw_dir(get_settings()->internal.configdirfull, "boxes");
+    FsDir *boxes = dir ? fsOpenDir(dir) : NULL;
+    FsDirEntry entry;
+    while (boxes != NULL && fsReadDir(boxes, &entry) == NO_ERROR)
+    {
+        size_t len = osStrlen(entry.name);
+        if (len <= 5 || osStrcasecmp(&entry.name[len - 5], ".json"))
+        {
+            continue;
+        }
+        char *path = custom_asprintf("%s%c%s", dir, PATH_SEPARATOR, entry.name);
+        size_t length = 0;
+        char *text = path ? (char *)cfw_read_file(path, 64 * 1024, &length) : NULL;
+        cJSON *json = text ? cJSON_ParseWithLength(text, length) : NULL;
+        uint64_t ruid;
+        const char *streamRuid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(json, "streamRuid"));
+        if (streamRuid != NULL && cfw_parse_ruid(streamRuid, &ruid))
+        {
+            add_ruid(ruids, &count, &size, ruid);
+        }
+        cJSON_Delete(json);
+        osFreeMem(text);
+        osFreeMem(path);
+    }
+    if (boxes != NULL)
+    {
+        fsCloseDir(boxes);
+    }
+    osFreeMem(dir);
+    cfw_lock();
+    for (size_t i = 0; i < MAX_OVERLAYS; i++)
+    {
+        if (cfw_boxes[i].loaded && cfw_boxes[i].streamRuid != 0)
+        {
+            add_ruid(ruids, &count, &size, cfw_boxes[i].streamRuid);
+        }
+    }
+    cfw_unlock();
+    return count;
+}
+
 /* box state: <configdir>/cfw/boxes/<box>.json (box ids are sanitized by the settings) */
 static char *box_state_path(const char *boxId)
 {
@@ -524,6 +639,12 @@ static void box_load(cfw_box_t *box)
     box->offerAttempts = json_number(json, "offerAttempts");
     box->offerStarted = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json, "offerStarted"));
     box->offerDowngrade = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json, "offerDowngrade"));
+    /* a RUID does not fit into a JSON number, so it is kept as its text */
+    const char *streamRuid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(json, "streamRuid"));
+    if (streamRuid == NULL || !cfw_parse_ruid(streamRuid, &box->streamRuid))
+    {
+        box->streamRuid = 0;
+    }
     cJSON *build;
     cJSON_ArrayForEach(build, cJSON_GetObjectItemCaseSensitive(json, "rolledBack"))
     {
@@ -660,6 +781,12 @@ void cfw_box_save(cfw_box_t *box)
     cJSON_AddNumberToObject(json, "offerTime", (double)box->offerTime);
     cJSON_AddNumberToObject(json, "offerAttempts", box->offerAttempts);
     cJSON_AddBoolToObject(json, "offerStarted", box->offerStarted);
+    if (box->streamRuid != 0)
+    {
+        char streamRuid[17];
+        cfw_format_ruid(box->streamRuid, streamRuid);
+        cJSON_AddStringToObject(json, "streamRuid", streamRuid);
+    }
     cJSON_AddBoolToObject(json, "offerDowngrade", box->offerDowngrade);
     cJSON *rolledBack = cJSON_AddArrayToObject(json, "rolledBack");
     for (size_t i = 0; i < box->rolledBackCount; i++)
@@ -1209,7 +1336,7 @@ static void reset_box_setting(const char *name, const char *overlay)
 }
 
 /* the box changed its box-wide settings with an event tag: they become settings of this box; a record the
-   box removed (mode clear) gives the box teddyCloud's value again */
+   box removed (mode clear) gives the box TeddyCloud's value again */
 static void apply_global_report(settings_t *settings, const uint8_t *body, size_t length, uint32_t timestamp)
 {
     if (length > sizeof(((cfw_box_t *)0)->globalBody))
@@ -1378,9 +1505,10 @@ static void take_over_box_settings(settings_t *settings)
 /* a new start of the box ends the hello of the last one; the sequence numbers start at 1 at
    every start (the uptime does not tell: it wraps after 49.7 days). After a server restart,
    records continuing the start of the hello revive it. */
-static void track_start(cfw_box_t *box, const TonieRtnlLog2 *log2)
+static bool track_start(cfw_box_t *box, const TonieRtnlLog2 *log2)
 {
-    if (log2->sequence <= box->lastSequence)
+    bool started = log2->sequence <= box->lastSequence;
+    if (started)
     {
         box->helloValid = false;
         box->queueCount = 0;
@@ -1393,6 +1521,29 @@ static void track_start(cfw_box_t *box, const TonieRtnlLog2 *log2)
     }
     box->lastSequence = log2->sequence;
     box->lastLogTime = time(NULL);
+    return started;
+}
+
+/* a box with the battery report that went silent (battery empty, out of reach) reports no end of its playback */
+void cfw_offline_loop(void)
+{
+    for (uint8_t i = 1; i < MAX_OVERLAYS; i++)
+    {
+        cfw_lock();
+        cfw_box_t *box = &cfw_boxes[i];
+        bool offline = box->lastLogTime != 0 && !box->offline && (box->capabilities & CFW_CAP_BATTERY) && !cfw_box_online(box);
+        if (offline)
+        {
+            box->offline = true;
+        }
+        cfw_unlock();
+        toniebox_state_t *state = get_toniebox_state_id(i);
+        if (offline && (state->tag.audio_id != 0 || state->tag.event))
+        {
+            client_ctx_t ctx = {.settings = get_settings_id(i), .state = state};
+            tbs_offline(&ctx);
+        }
+    }
 }
 
 /* one line per battery report in <configdir>/cfw/battery/<box>.csv; a file over 4 MB is moved to <box>.old.csv */
@@ -1469,12 +1620,14 @@ void cfw_rtnl_record(client_ctx_t *client_ctx, const TonieRtnlLog2 *log2)
     cfw_battery_model_t *batteryModel = NULL;
     cfw_battery_result_t batteryResult = {0};
     bool statusReport = false;
+    bool goodbye = false;
     uint32_t status[sizeof(((cfw_box_t *)0)->status) / sizeof(uint32_t)];
     uint32_t battery[5];
     char boxId[sizeof(((cfw_box_t *)0)->id)];
     uint32_t build = 0;
     cfw_battery_model_t *loadedModel = NULL;
     uint64_t resumeConflict = 0;
+    uint64_t refusedRuid = 0;
     char conflictBoxes[CFW_RESUME_BRANCHES][CFW_RESUME_BOX_ID];
     size_t conflictBoxCount = 0;
 
@@ -1499,7 +1652,24 @@ void cfw_rtnl_record(client_ctx_t *client_ctx, const TonieRtnlLog2 *log2)
         osFreeMem(loadedModel);
         return;
     }
-    track_start(box, log2);
+    bool started = track_start(box, log2);
+    bool again = box->offline;
+    box->offline = false;
+    if (started || again)
+    {
+        /* what was reported before a restart is over; a box out of reach for a while still plays */
+        toniebox_state_t *state = client_ctx->state;
+        cfw_unlock();
+        if (!started)
+        {
+            tbs_online_again(client_ctx);
+        }
+        else if (state->tag.audio_id != 0 || state->tag.event)
+        {
+            tbs_reset(client_ctx);
+        }
+        cfw_lock();
+    }
     if (log2->function_group != CFW_LOG_GROUP)
     {
         cfw_unlock();
@@ -1528,6 +1698,12 @@ void cfw_rtnl_record(client_ctx_t *client_ctx, const TonieRtnlLog2 *log2)
             box->helloSequence = log2->sequence;
             box->helloTime = time(NULL);
             box->isCfw = true;
+            /* the box reports changes of its status only after a remote command on this log connection:
+               asking for the status starts that, for the MQTT entities and the status of the box */
+            if (cfw_enabled(settings) && settings->cfw.remote_control && (box->capabilities & CFW_CAP_REMOTE))
+            {
+                cfw_remote_queue(box, CFW_CMD_STATUS, NULL, 0);
+            }
             time_t start = box->helloTime - (time_t)(log2->uptime / 1000);
             known_forget_before(box, start > box->answerTime ? start : box->answerTime);
             cfw_box_save(box);
@@ -1592,9 +1768,22 @@ void cfw_rtnl_record(client_ctx_t *client_ctx, const TonieRtnlLog2 *log2)
             {
                 box->remoteRuid = box->playRuid;
             }
+            else if (box->lastCommand == CFW_CMD_PLAY)
+            {
+                refusedRuid = box->playRuid;
+            }
             eventName = "cfw-result";
             osSnprintf(event, sizeof(event), "{\"box\":\"%s\",\"command\":%" PRIu32 ",\"result\":%" PRIu32 "}", box->id, box->lastCommand, box->lastResult);
         }
+        break;
+    case CFW_FUNC_GOODBYE:
+        /* offline at once rather than after CFW_ONLINE_TIMEOUT; its next record brings it back */
+        box->lastLogTime = 0;
+        box->statusValid = false;
+        goodbye = true;
+        eventName = "cfw-goodbye";
+        osSnprintf(event, sizeof(event), "{\"box\":\"%s\"}", box->id);
+        TRACE_INFO("CFW: box %s said goodbye\r\n", box->id);
         break;
     case CFW_FUNC_STATUS:
         if (length >= sizeof(box->status))
@@ -1677,6 +1866,22 @@ void cfw_rtnl_record(client_ctx_t *client_ctx, const TonieRtnlLog2 *log2)
     if (statusReport)
     {
         cfw_mqtt_status(client_ctx, status);
+        /* after a restart of the server: the end of a playback it missed */
+        if (status[0] < 2 && !client_ctx->state->box.content_sent)
+        {
+            tbs_reset(client_ctx);
+        }
+    }
+    if (goodbye)
+    {
+        tbs_reset(client_ctx);
+    }
+    if (refusedRuid != 0)
+    {
+        /* the box will not ask for the stream prepared with the command */
+        char text[17];
+        cfw_format_ruid(refusedRuid, text);
+        stream_ram_cancel(&client_ctx->state->box.stream_ctx, text);
     }
     if (resumeConflict != 0)
     {

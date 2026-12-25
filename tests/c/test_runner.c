@@ -33,6 +33,7 @@ static const test_case_t tests[] = {
     {"cfw_zip", test_cfw_zip},
     {"cfw_page_label", test_cfw_page_label},
     {"cfw_version_older", test_cfw_version_older},
+    {"cfw_taf_block_granule", test_cfw_taf_block_granule},
     {"cfw_ruid", test_cfw_ruid},
     {"cfw_event_for_basic_box", test_cfw_event_for_basic_box},
     {"cfw_event_temporary", test_cfw_event_temporary},
@@ -69,6 +70,9 @@ static const test_case_t tests[] = {
     {"zip_write_stored", test_zip_write_stored},
     {"error_text", test_error_text},
     {"log_lock", test_log_lock},
+    {"stream_buffer_header_and_ring", test_stream_buffer_header_and_ring},
+    {"stream_buffer_writer_stops", test_stream_buffer_writer_stops},
+    {"stream_buffer_concurrent", test_stream_buffer_concurrent},
     {"range_ext", test_range_ext},
     {"os_task_ends_without_its_stack", test_os_task_ends_without_its_stack},
 };

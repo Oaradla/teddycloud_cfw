@@ -14,6 +14,9 @@
 #include "server_helpers.h"
 #include "handler.h"
 #include "tonie_audio_playlist.h"
+#include "toniefile.h"
+#include "stream_ram.h"
+#include "toniebox_state.h"
 
 #define CFW_BODY_MAX 8192
 
@@ -357,6 +360,8 @@ error_t handleApiCfwBoxes(HttpConnection *connection, const char_t *uri, const c
         cJSON_AddNumberToObject(entry, "rolledBackTime", (double)box.rolledBackTime);
         cJSON_AddNumberToObject(entry, "helloTime", (double)box.helloTime);
         cJSON_AddBoolToObject(entry, "helloValid", box.helloValid);
+        /* the stream of a URL the box plays stays out of every file: TeddyCloud keeps it in RAM, the box too */
+        cJSON_AddBoolToObject(entry, "ramStream", cfw_enabled(settings) && box.helloValid && (box.capabilities & CFW_CAP_RAM_STREAM));
         cJSON_AddBoolToObject(entry, "online", online);
         cJSON_AddNumberToObject(entry, "lastOfferedBuild", box.offeredBuild);
         cJSON_AddNumberToObject(entry, "lastOfferTime", (double)box.offerTime);
@@ -716,7 +721,8 @@ static int remote_command(const cJSON *json, uint8_t *args, size_t *argsLength, 
     {
         args[(*argsLength)++] = step;
     }
-    else if (command == CFW_CMD_PLAY && cJSON_IsString(cJSON_GetObjectItemCaseSensitive(json, "file")))
+    else if (command == CFW_CMD_PLAY && (cJSON_IsString(cJSON_GetObjectItemCaseSensitive(json, "file")) ||
+                                         cJSON_IsString(cJSON_GetObjectItemCaseSensitive(json, "url"))))
     {
         *argsLength = 8; /* the RUID of the virtual tonie, filled in by the caller */
     }
@@ -733,8 +739,7 @@ static int remote_command(const cJSON *json, uint8_t *args, size_t *argsLength, 
     return command;
 }
 
-/* the audio id of a TAF or playlist of the library, 0 without one */
-static uint32_t library_audio_id(const char *source)
+uint32_t cfw_library_audio_id(const char *source)
 {
     char *path = strdup(source);
     resolveSpecialPathPrefix(&path, get_settings());
@@ -780,7 +785,7 @@ static uint_t virtual_tonie(HttpConnection *connection, settings_t *settings, co
         osSnprintf(message, messageSize, "no right on this file");
         status = 403;
     }
-    else if ((audioId = library_audio_id(source)) == 0)
+    else if ((audioId = cfw_library_audio_id(source)) == 0)
     {
         osSnprintf(message, messageSize, "no TAF or playlist");
         status = 400;
@@ -808,6 +813,114 @@ static uint_t virtual_tonie(HttpConnection *connection, settings_t *settings, co
     return status;
 }
 
+void cfw_delete_virtual(settings_t *settings, uint64_t value)
+{
+    char ruid[17];
+    char *contentPath = NULL;
+    cfw_format_ruid(value, ruid);
+    getContentPathFromCharRUID(ruid, &contentPath, settings);
+    char *jsonPath = custom_asprintf("%s.json", contentPath);
+    char *streamPath = custom_asprintf("%s.stream", contentPath);
+    fsDeleteFile(jsonPath);
+    fsDeleteFile(streamPath);
+    fsDeleteFile(contentPath);
+    char *separator = strrchr(contentPath, PATH_SEPARATOR);
+    if (separator != NULL)
+    {
+        *separator = '\0';
+        fsRemoveDir(contentPath); /* only when nothing else is in it */
+    }
+    TRACE_INFO("CFW: virtual tonie %s deleted\r\n", ruid);
+    osFreeMem(jsonPath);
+    osFreeMem(streamPath);
+    osFreeMem(contentPath);
+}
+
+/* a hidden stream tonie of its own per play of a URL, so the box never continues an older stream it holds
+   under that RUID; the one of the box's previous play is deleted */
+static uint_t virtual_stream(HttpConnection *connection, settings_t *settings, const char *url, uint8_t args[8], char *message, size_t messageSize)
+{
+    static uint32_t lastId;
+    if (osStrstr(url, "://") == NULL)
+    {
+        osSnprintf(message, messageSize, "url invalid");
+        return 400;
+    }
+    if (!web_acl_source_allowed(connection, url))
+    {
+        osSnprintf(message, messageSize, "only an admin may play a URL");
+        return 403;
+    }
+    cfw_lock();
+    uint32_t id = (uint32_t)time(NULL);
+    if (id <= lastId)
+    {
+        id = lastId + 1;
+    }
+    lastId = id;
+    cfw_unlock();
+    char ruid[17];
+    osSnprintf(ruid, sizeof(ruid), "%08" PRIx32 CFW_VIRTUAL_RUID_SUFFIX, id);
+    tonie_info_t *info = getTonieInfoFromRuid(ruid, true, settings);
+    osFreeMem(info->json.source);
+    info->json.source = strdup(url);
+    info->json.live = true;
+    info->json.nocloud = true;
+    info->json.hide = true;
+    info->json._updated = true;
+    saveTonieInfo(info, true);
+    freeTonieInfo(info);
+    uint64_t value = 0;
+    cfw_parse_ruid(ruid, &value);
+    cfw_ruid_to_bytes(value, args);
+    cfw_lock();
+    cfw_box_t *box = cfw_box_get(settings);
+    uint64_t previous = 0;
+    if (box != NULL)
+    {
+        previous = box->streamRuid;
+        box->streamRuid = value;
+        cfw_box_save(box); /* so the next play deletes it, also after a restart of TeddyCloud */
+    }
+    cfw_unlock();
+    if (previous != 0 && previous != value)
+    {
+        cfw_delete_virtual(settings, previous);
+    }
+    return 200;
+}
+
+/* the answer to a play of a virtual tonie names its RUID, which the box's status then shows */
+static error_t send_play_result(HttpConnection *connection, uint_t statusCode, const char *message, const uint8_t args[8])
+{
+    char ruid[17];
+    cfw_format_ruid(cfw_ruid_from_bytes(args), ruid);
+    cJSON *json = cJSON_CreateObject();
+    cJSON_AddBoolToObject(json, "ok", statusCode == 200);
+    cJSON_AddStringToObject(json, "message", message);
+    cJSON_AddStringToObject(json, "ruid", ruid);
+    return send_json(connection, json, statusCode);
+}
+
+/* the encoder of a URL starts with the play command rather than with the box's request; not while the box
+   plays, as it then refuses the command and goes on with what it has */
+static bool prepare_stream(settings_t *settings, const uint8_t args[8])
+{
+    cfw_lock();
+    cfw_box_t *box = cfw_box_get(settings);
+    bool idle = box != NULL && cfw_box_online(box) && box->statusValid && box->status[0] < 2;
+    cfw_unlock();
+    if (!idle)
+    {
+        return false;
+    }
+    char ruid[17];
+    cfw_format_ruid(cfw_ruid_from_bytes(args), ruid);
+    client_ctx_t ctx = {.settings = settings, .state = get_toniebox_state_id(settings->internal.overlayNumber)};
+    stream_ram_prepare(&ctx, ruid);
+    return true;
+}
+
 error_t handleApiCfwRemote(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)
 {
     if (!get_settings()->cfw.enabled)
@@ -825,11 +938,17 @@ error_t handleApiCfwRemote(HttpConnection *connection, const char_t *uri, const 
     char message[128] = "invalid JSON";
     int command = json ? remote_command(json, args, &argsLength, message, sizeof(message)) : -1;
     const char *file = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(json, "file"));
-    bool virtualTonie = command == CFW_CMD_PLAY && file != NULL;
+    const char *url = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(json, "url"));
+    bool virtualTonie = command == CFW_CMD_PLAY && (file != NULL || url != NULL);
+    bool playsUrl = command == CFW_CMD_PLAY && file == NULL && url != NULL;
     uint_t status = command < 0 ? 400 : 200;
-    if (virtualTonie)
+    if (command == CFW_CMD_PLAY && file != NULL)
     {
         status = virtual_tonie(connection, settings, file, args, message, sizeof(message));
+    }
+    else if (command == CFW_CMD_PLAY && url != NULL)
+    {
+        status = virtual_stream(connection, settings, url, args, message, sizeof(message));
     }
     cJSON_Delete(json);
     if (status != 200)
@@ -846,7 +965,18 @@ error_t handleApiCfwRemote(HttpConnection *connection, const char_t *uri, const 
         }
     }
 
+    stream_ctx_t *stream_ctx = &get_toniebox_state_id(settings->internal.overlayNumber)->box.stream_ctx;
+    /* before the command is queued: the box must not ask first */
+    bool prepared = playsUrl && prepare_stream(settings, args);
     status = cfw_remote_send(settings, (uint8_t)command, args, argsLength, message, sizeof(message));
+    if ((prepared && status != 200) || command == CFW_CMD_STOP)
+    {
+        stream_ram_cancel(stream_ctx, NULL);
+    }
+    if (virtualTonie)
+    {
+        return send_play_result(connection, status, message, args);
+    }
     return send_message(connection, status, message);
 }
 
@@ -876,20 +1006,80 @@ static void add_status(cJSON *json, const cfw_box_t *box)
 }
 
 /* the library file a virtual tonie plays, for those who may read it */
-static void add_virtual_file(HttpConnection *connection, settings_t *settings, cJSON *status)
+/* what the box plays: the library file of a virtual tonie the login may see, and the seconds played, the granule
+   position of the last TAF block the box read, so also a stream encoded with a variable bitrate shows the exact
+   time; nothing for a RUID without a content entry, which asking would create */
+static void add_content(HttpConnection *connection, settings_t *settings, cJSON *status)
 {
     char *ruid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(status, "ruid"));
-    if (ruid == NULL || !cfw_is_virtual_ruid(ruid))
+    if (ruid == NULL || ruid[0] == '\0' || !cfw_content_known(ruid, settings))
     {
         return;
     }
     tonie_info_t *info = getTonieInfoFromRuid(ruid, false, settings);
     const char *source = info->json.source;
-    if (source != NULL && !osStrncmp(source, "lib://", 6) && web_acl_source_allowed(connection, source))
+    bool library = source != NULL && !osStrncmp(source, "lib://", 6);
+    if (library && cfw_is_virtual_ruid(ruid) && web_acl_source_allowed(connection, source))
     {
         cJSON_AddStringToObject(status, "file", source + 6);
     }
+    char *path = NULL;
+    /* what TeddyCloud encodes for the box (a stream, a playlist), else the TAF of the library or the content */
+    if (info->json._streamFile != NULL && fsFileExists(info->json._streamFile))
+    {
+        path = strdup(info->json._streamFile);
+    }
+    else if (library)
+    {
+        path = strdup(source);
+        resolveSpecialPathPrefix(&path, get_settings());
+    }
+    else if (info->contentPath != NULL)
+    {
+        path = strdup(info->contentPath);
+    }
     freeTonieInfo(info);
+    cJSON *position = cJSON_GetObjectItemCaseSensitive(status, "position");
+    /* the position counts the blocks read, the header block of the TAF included */
+    if (!cJSON_IsNumber(position) || position->valuedouble < 2)
+    {
+        osFreeMem(path);
+        return;
+    }
+    uint32_t offset = ((uint32_t)position->valuedouble - 1) * TONIEFILE_FRAME_SIZE;
+    uint8_t *block = osAllocMem(TONIEFILE_FRAME_SIZE);
+    if (block == NULL)
+    {
+        osFreeMem(path);
+        return;
+    }
+    size_t length = 0;
+    /* a stream kept in RAM has no file: the block the box read is still in its buffer */
+    uint8_t overlay = settings->internal.overlayNumber;
+    if (overlay > 0 && overlay < MAX_OVERLAYS &&
+        stream_ram_peek(&get_toniebox_state_id(overlay)->box.stream_ctx, ruid, offset, block, TONIEFILE_FRAME_SIZE))
+    {
+        length = TONIEFILE_FRAME_SIZE;
+    }
+    else
+    {
+        FsFile *file = path != NULL ? fsOpenFile(path, FS_FILE_MODE_READ) : NULL;
+        if (file != NULL)
+        {
+            if (fsSeekFile(file, (int_t)offset, FS_SEEK_SET) != NO_ERROR || fsReadFile(file, block, TONIEFILE_FRAME_SIZE, &length) != NO_ERROR)
+            {
+                length = 0;
+            }
+            fsCloseFile(file);
+        }
+    }
+    osFreeMem(path);
+    uint64_t granule;
+    if (length > 0 && cfw_taf_block_granule(block, length, &granule))
+    {
+        cJSON_AddNumberToObject(status, "seconds", (double)granule / 48000.0);
+    }
+    osFreeMem(block);
 }
 
 error_t handleApiCfwStatus(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)
@@ -912,6 +1102,7 @@ error_t handleApiCfwStatus(HttpConnection *connection, const char_t *uri, const 
         cJSON_AddBoolToObject(json, "online", cfw_box_online(box));
         cJSON_AddNumberToObject(json, "capabilities", box->capabilities);
         cJSON_AddBoolToObject(json, "remote", box->helloValid && (box->capabilities & CFW_CAP_REMOTE) && cfw_enabled(settings) && settings->cfw.remote_control);
+        cJSON_AddBoolToObject(json, "ramStream", cfw_enabled(settings) && box->helloValid && (box->capabilities & CFW_CAP_RAM_STREAM));
         cJSON_AddNumberToObject(json, "queued", box->queueCount);
         if (box->statusValid)
         {
@@ -933,7 +1124,7 @@ error_t handleApiCfwStatus(HttpConnection *connection, const char_t *uri, const 
         }
     }
     cfw_unlock();
-    add_virtual_file(connection, settings, cJSON_GetObjectItemCaseSensitive(json, "status"));
+    add_content(connection, settings, cJSON_GetObjectItemCaseSensitive(json, "status"));
     return send_json(connection, json, 200);
 }
 
@@ -1059,7 +1250,7 @@ static error_t upload_end(void *ctx)
     return NO_ERROR;
 }
 
-/* an image into the library; the original firmware of the ESP32 box (app image or flash dump) with teddyCloud's
+/* an image into the library; the original firmware of the ESP32 box (app image or flash dump) with TeddyCloud's
    patches from ?hostname=, ?hostname_old= and ?port= */
 error_t handleApiCfwFirmwareUpload(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)
 {
@@ -1232,6 +1423,24 @@ error_t handleApiCfwFirmwareGithub(HttpConnection *connection, const char_t *uri
     char message[256];
     error_t err = cfw_github_check(message, sizeof(message));
     return send_message(connection, err == NO_ERROR ? 200 : 502, message);
+}
+
+error_t handleApiCfwPurge(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)
+{
+    if (!get_settings()->cfw.enabled)
+    {
+        return send_disabled(connection);
+    }
+    cfw_purge_result_t result;
+    if (!cfw_purge(&result))
+    {
+        return send_message(connection, 409, "a purge runs already");
+    }
+    cJSON *json = cJSON_CreateObject();
+    cJSON_AddBoolToObject(json, "ok", true);
+    cJSON_AddNumberToObject(json, "stream", (double)result.stream);
+    cJSON_AddNumberToObject(json, "library", (double)result.library);
+    return send_json(connection, json, 200);
 }
 
 error_t handleApiCfwFirmwareGithubDownload(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)

@@ -10,19 +10,23 @@ before left (pytest keeps the order of a file).
 
 import hashlib
 import http.client
+import http.server
+import io
 import json
 import os
 import struct
 import sys
+import threading
 import time
 import uuid
+import wave
 from pathlib import Path
 from urllib.parse import urlparse
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from sim import cfw  # noqa: E402
+from sim import cfw, rtnl  # noqa: E402
 from sim.box import Box  # noqa: E402
 from sim.mqtt_broker import MqttBroker  # noqa: E402
 from sim.upstream import FakeCloud  # noqa: E402
@@ -35,6 +39,7 @@ pytestmark = pytest.mark.skipif(not SANDBOX or not HTTPS_API_PORT, reason="needs
 
 BUILD = 1791210720  # 2026-10-05 14:32:00 UTC
 CAPS_ALL = 0x1FFF
+CAP_RAM_STREAM = 1 << 15
 CAPS_WITHOUT_EXTENSIONS = CAPS_ALL & ~(1 << 9)
 FIGURE_UID = 0xE0040350DEADBEEF
 FIGURE_RUID = "EFBEADDE500304E0"  # the same UID in content path order
@@ -550,6 +555,29 @@ def test_remote_command_reaches_the_box(box, box_id, start):
         sock.close()
 
 
+def test_hello_asks_for_the_status(box, box_id, start):
+    """a box reports changes of its status only after a remote command on its log connection: each hello
+    gets the status command, so the status and the MQTT entities follow the box without other commands"""
+    for _ in range(2):
+        sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL, **start.next()), keep_open=True)
+        try:
+            reader = cfw.FrameReader(sock)
+            frames = []
+            wait_until(lambda: frames.extend(reader.frames(0.5)) or [(1, 72)] in frames, timeout=10)
+        finally:
+            sock.close()
+    set_setting("cfw.remote_control", False, box_id)
+    try:
+        sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL, **start.next()), keep_open=True)
+        try:
+            frames = cfw.FrameReader(sock).frames(2)
+            assert [(1, 72)] not in frames
+        finally:
+            sock.close()
+    finally:
+        reset_setting("cfw.remote_control", box_id)
+
+
 def test_remote_control_through_mqtt(box, box_id, start):
     # Home Assistant: buttons, volume and play tag on the MQTT device of the box, and its state
     broker = MqttBroker()
@@ -627,6 +655,21 @@ def test_remote_result_and_status(box, box_id, start):
     assert data["lastResult"]["command"] == 72 and data["lastResult"]["result"] == 0
 
 
+def ogg_granule(block):
+    """the granule position of the last Ogg page in a TAF block that ends a packet"""
+    pos, granule = 0, None
+    while pos + 27 <= len(block) and block[pos:pos + 4] == b"OggS":
+        segments = block[pos + 26]
+        size = 27 + segments + sum(block[pos + 27:pos + 27 + segments])
+        if pos + size > len(block):
+            break
+        value = struct.unpack_from("<Q", block, pos + 6)[0]
+        if value != 2**64 - 1:
+            granule = value
+        pos += size
+    return granule
+
+
 def test_virtual_tonie_plays_library_content(box, box_id, start):
     """a TAF of the library played on the box without a tag: a hidden content entry of its own per
     audio id, which the box's content request gets and which never becomes the box's last tonie"""
@@ -650,6 +693,12 @@ def test_virtual_tonie_plays_library_content(box, box_id, start):
         status, _, body = box.request("GET", f"/v1/content/{ruid}")
         assert status == 200 and body == expected
         assert api("GET", f"/api/settings/get/internal.last_ruid?overlay={box_id}")[1] == last
+        # neither the content request nor a claim shows the virtual tonie among the tonies
+        box.request("GET", f"/v1/claim/{ruid}")
+        assert api_json("GET", f"/content/json/get/{ruid.lower()}?overlay={box_id}")[1]["hide"] is True
+        # a library file keeps its own name and picture, only the tonie of a URL is named Stream
+        tag = next(t for t in api_json("GET", f"/api/getTagIndex?overlay={box_id}")[1]["tags"] if t["ruid"].upper() == ruid)
+        assert tag.get("sourceInfo", {}).get("series") != "Stream"
 
         playing = struct.pack("<9I", 2, int.from_bytes(args[:4], "little"), int.from_bytes(args[4:], "little"), 0, 0, 0, 6 | (15 << 8), 0, 0)
         box.rtnl(cfw.record(cfw.FUNC_REMOTE_RESULT, struct.pack("<III", 71, 0, 0), **start.next()),
@@ -657,10 +706,523 @@ def test_virtual_tonie_plays_library_content(box, box_id, start):
         wait_until(lambda: api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["status"]["ruid"] == ruid)
         data = api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["status"]
         assert data["remotePlay"] is True and data["file"] == "__virtual.taf"
+        # the seconds played: the granule position of the last block read (block 3, the header included)
+        at_block_3 = struct.pack("<9I", 2, int.from_bytes(args[:4], "little"), int.from_bytes(args[4:], "little"), 0, 0, 3, 6 | (15 << 8), 0, 0)
+        box.rtnl(cfw.record(cfw.FUNC_STATUS, at_block_3, **start.next()))
+        wait_until(lambda: api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["status"]["position"] == 3)
+        assert api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["status"]["seconds"] == pytest.approx(ogg_granule(expected[2 * 4096:3 * 4096]) / 48000)
         assert api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "file": "missing.taf"})[0] == 400
     finally:
         sock.close()
         os.remove(taf)
+
+
+def test_play_of_a_url_gets_a_new_hidden_stream_tonie_each_time(box, box_id, start):
+    """a URL played on the box: a hidden stream tonie of its own per play, named in the answer, so the
+    box never continues an older stream it holds; the one of the previous play is deleted"""
+    sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL, **start.next()), keep_open=True)
+    try:
+        reader = cfw.FrameReader(sock)
+        ruids = []
+        for n in range(2):
+            url = f"http://127.0.0.1:9/stream{n}.mp3"
+            status, text = api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "url": url})
+            assert status == 200, text
+            ruid = json.loads(text)["ruid"].lower()
+            assert ruid.endswith("76697274")
+            frames = []
+            wait_until(lambda: frames.extend(reader.frames(0.5)) or any((1, 71) in f for f in frames), timeout=10)
+            args = next(v for f in frames if (1, 71) in f for field, v in f if field == 3)
+            assert args.hex() == ruid
+            entry = api_json("GET", f"/content/json/get/{ruid}?overlay={box_id}")[1]
+            assert entry["source"] == url and entry["hide"] is True and entry["nocloud"] is True
+            # the tag list names it Stream, with its picture, instead of its RUID
+            tag = next(t for t in api_json("GET", f"/api/getTagIndex?overlay={box_id}")[1]["tags"] if t["ruid"].lower() == ruid)
+            assert tag["sourceInfo"]["series"] == "Stream" and tag["sourceInfo"]["picture"] == "/img_cfw_stream.png"
+            box.request("GET", f"/v1/claim/{ruid.upper()}")
+            assert api_json("GET", f"/content/json/get/{ruid}?overlay={box_id}")[1]["hide"] is True
+            # kept with the box state, so the next play deletes it also after a restart of TeddyCloud
+            state = json.load(open(os.path.join(SANDBOX, "config", "cfw", "boxes", f"{box_id}.json")))
+            assert state["streamRuid"].lower() == ruid
+            ruids.append(ruid)
+        assert ruids[0] != ruids[1]
+        old = os.path.join(SANDBOX, "data", "content", "default", ruids[0][:8].upper(), ruids[0][8:].upper() + ".json")
+        assert not os.path.exists(old) and not os.path.exists(os.path.dirname(old))
+        # the box reports the deleted one until it starts the new one: asking for its status creates nothing
+        previous = bytes.fromhex(ruids[0])
+        playing = struct.pack("<9I", 2, int.from_bytes(previous[:4], "little"), int.from_bytes(previous[4:], "little"), 0, 0, 5, 6 | (15 << 8), 0, 0)
+        box.rtnl(cfw.record(cfw.FUNC_STATUS, playing, **start.next()))
+        wait_until(lambda: api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["status"]["ruid"].lower() == ruids[0])
+        status_entry = api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["status"]
+        assert "seconds" not in status_entry and "file" not in status_entry
+        assert not os.path.exists(old) and not os.path.exists(os.path.dirname(old))
+        # the box still holds the deleted one on its card and claims it: it is not created again
+        status, _, _ = box.request("GET", f"/v1/claim/{ruids[0].upper()}")
+        assert status == 204
+        assert not os.path.exists(old) and not os.path.exists(os.path.dirname(old))
+        # nor by the freshness check, which marks it outdated, so the box frees its copy first
+        uid = int.from_bytes(bytes.fromhex(ruids[0]), "little")
+        status, _, body = box.request("POST", "/v1/freshness-check", cfw.freshness_request(uid, 0x6AB13B80))
+        assert status == 200, body
+        assert (1, struct.pack("<Q", uid)) in cfw.fields(body)
+        assert not os.path.exists(old) and not os.path.exists(os.path.dirname(old))
+        assert api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "url": "no-url"})[0] == 400
+    finally:
+        sock.close()
+
+
+def ogg_pages(data):
+    """the header type flags of the Ogg pages in data, in order"""
+    pos, flags = 0, []
+    while pos + 27 <= len(data) and data[pos:pos + 4] == b"OggS":
+        segments = data[pos + 26]
+        flags.append(data[pos + 5])
+        pos += 27 + segments + sum(data[pos + 27:pos + 27 + segments])
+    return flags
+
+
+def kept_connection_request(box, path):
+    """a request as the firmware sends it, on a connection it keeps open; returns (status, body) once the server
+    closed the connection, and fails when the server keeps it open"""
+    sock = box.connect()
+    sock.settimeout(30)
+    head = f"GET {path} HTTP/1.1\r\nHost: {box.host}\r\nUser-Agent: {box.user_agent}\r\n"
+    sock.sendall((head + "".join(f"{k}: {v}\r\n" for k, v in box.headers.items()) + "\r\n").encode())
+    data = b""
+    try:
+        while chunk := sock.recv(65536):
+            data += chunk
+    except TimeoutError:
+        pytest.fail(f"the connection stayed open after {len(data)} bytes")
+    finally:
+        sock.close()
+    raw_head, _, body = data.partition(b"\r\n\r\n")
+    return int(raw_head.split(b" ")[1]), body
+
+
+def test_stream_of_a_url_ends_with_an_end_of_stream_page(box, box_id, start):
+    """a URL whose audio ends: the stream the box reads ends with a full block whose last page ends
+    the stream, and the connection ends there, so the box ends the content there instead of waiting
+    for the size it was told; a resume of that stream gets the rest of its file, without encoding
+    the source again"""
+    audio = io.BytesIO()
+    with wave.open(audio, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(48000)
+        w.writeframes(os.urandom(48000 * 2 * 3))
+    fetches = []
+
+    class Source(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            fetches.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(len(audio.getvalue())))
+            self.end_headers()
+            self.wfile.write(audio.getvalue())
+
+        def log_message(self, *args):
+            pass
+
+    source = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Source)
+    threading.Thread(target=source.serve_forever, daemon=True).start()
+    set_setting("encode.ffmpeg_sweep_startup_buffer", False)
+    set_setting("encode.ffmpeg_stream_buffer_ms", 0)
+    sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL, **start.next()), keep_open=True)
+    try:
+        url = f"http://127.0.0.1:{source.server_address[1]}/track.wav"
+        status, text = api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "url": url})
+        assert status == 200, text
+        ruid = json.loads(text)["ruid"].upper()
+        status, body = kept_connection_request(box, f"/v1/content/{ruid}")
+        assert status == 200
+        assert len(body) > 4096 and len(body) % 4096 == 0
+        flags = ogg_pages(body[4096:])
+        assert flags[-1] & 0x04 and not any(f & 0x04 for f in flags[:-1])
+        assert ogg_pages(body[-4096:])[-1] & 0x04
+
+        status, headers, rest = box.request("GET", f"/v1/content/{ruid}", headers={"Range": "bytes=8192-"})
+        assert status == 206
+        assert rest == body[8192:]
+        # a box without capability bit 15 would write it to its card: not told not to store it
+        assert "Cache-Control" not in headers
+        status, _, _ = box.request("GET", f"/v1/content/{ruid}", headers={"Range": f"bytes={len(body)}-"})
+        assert status == 416
+        assert len(fetches) == 1
+        # kept in RAM only: no stream file in the content folder
+        assert not os.path.exists(stream_file(ruid))
+    finally:
+        sock.close()
+        source.shutdown()
+        reset_setting("encode.ffmpeg_sweep_startup_buffer")
+        reset_setting("encode.ffmpeg_stream_buffer_ms")
+
+
+def stream_file(ruid):
+    """the path of the stream file a stream tonie had in the content folder"""
+    return os.path.join(SANDBOX, "data", "content", "default", ruid[:8].upper(), ruid[8:].upper() + ".stream")
+
+
+def partial_request(box, path, length, headers=None):
+    """a content request whose connection the box drops after length bytes of the body; returns (status, headers, body)"""
+    sock = box.connect()
+    sock.settimeout(30)
+    head = f"GET {path} HTTP/1.1\r\nHost: {box.host}\r\nUser-Agent: {box.user_agent}\r\n"
+    head += "".join(f"{k}: {v}\r\n" for k, v in {**box.headers, **(headers or {})}.items())
+    sock.sendall((head + "\r\n").encode())
+    data = b""
+    try:
+        while b"\r\n\r\n" not in data or len(data.partition(b"\r\n\r\n")[2]) < length:
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+    finally:
+        sock.close()
+    raw_head, _, body = data.partition(b"\r\n\r\n")
+    lines = raw_head.decode(errors="replace").split("\r\n")
+    return int(lines[0].split()[1]), dict(l.split(": ", 1) for l in lines[1:] if ": " in l), body[:length]
+
+
+def test_stream_of_a_url_continues_from_ram_after_a_broken_connection(box, box_id, start):
+    """a stream the remote control plays is kept in RAM only, also with encode.stream_in_ram off: a box whose
+    connection broke continues where it was, from the encoder that kept running, and nothing is written to the
+    content folder"""
+    audio = io.BytesIO()
+    with wave.open(audio, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(48000)
+        w.writeframes(os.urandom(48000 * 2 * 60))
+
+    class Source(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(len(audio.getvalue())))
+            self.end_headers()
+            try:
+                self.wfile.write(audio.getvalue())
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def log_message(self, *args):
+            pass
+
+    source = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Source)
+    threading.Thread(target=source.serve_forever, daemon=True).start()
+    set_setting("encode.ffmpeg_stream_buffer_ms", 0)
+    set_setting("encode.stream_in_ram", False)
+    sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL | CAP_RAM_STREAM, **start.next()), keep_open=True)
+    try:
+        url = f"http://127.0.0.1:{source.server_address[1]}/track.wav"
+        status, text = api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "url": url})
+        assert status == 200, text
+        ruid = json.loads(text)["ruid"].upper()
+        status, headers, first = partial_request(box, f"/v1/content/{ruid}", 40 * 4096)
+        assert status == 200 and headers.get("Cache-Control") == "no-store"
+        # a box takes as much as announced: without a length it loads nothing
+        assert int(headers["Content-Length"]) > 40 * 4096
+        assert len(first) == 40 * 4096
+        # the seconds played come from the block the box read, which is in RAM, not in a file
+        args = bytes.fromhex(ruid)
+        at_block_5 = struct.pack("<9I", 2, int.from_bytes(args[:4], "little"), int.from_bytes(args[4:], "little"), 0, 0, 5, 6 | (15 << 8), 0, 0)
+        box.rtnl(cfw.record(cfw.FUNC_STATUS, at_block_5, **start.next()))
+        wait_until(lambda: api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["status"].get("position") == 5)
+        assert api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["status"]["seconds"] == pytest.approx(ogg_granule(first[4 * 4096:5 * 4096]) / 48000)
+        time.sleep(1)
+        status, headers, rest = partial_request(box, f"/v1/content/{ruid}", 60 * 4096, {"Range": f"bytes={36 * 4096}-"})
+        assert status == 206 and headers.get("Cache-Control") == "no-store"
+        assert int(headers["Content-Length"]) > 60 * 4096
+        assert rest[:4 * 4096] == first[36 * 4096:]
+        assert len(rest) == 60 * 4096
+        flags = ogg_pages(rest)
+        assert flags and not any(f & 0x04 for f in flags)
+        assert not os.path.exists(stream_file(ruid))
+    finally:
+        sock.close()
+        source.shutdown()
+        reset_setting("encode.ffmpeg_stream_buffer_ms")
+        reset_setting("encode.stream_in_ram")
+
+
+class RecordedSource:
+    """an audio URL that notes when it was fetched"""
+
+    def __init__(self, seconds=3):
+        audio = io.BytesIO()
+        with wave.open(audio, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(48000)
+            w.writeframes(os.urandom(48000 * 2 * seconds))
+        self.fetches = fetches = []
+        self.fail = fail = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                fetches.append(time.monotonic())
+                if fail:
+                    fail.pop()
+                    self.send_error(503)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Content-Length", str(len(audio.getvalue())))
+                self.end_headers()
+                try:
+                    self.wfile.write(audio.getvalue())
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/track.wav"
+
+
+def report_state(box, box_id, start, state):
+    box.rtnl(cfw.record(cfw.FUNC_STATUS, struct.pack("<9I", state, 0, 0, 0, 0, 0, 6 | (15 << 8), 0, 0), **start.next()))
+    name = ["idle", "idleWithFigure", "playing"][state]
+    wait_until(lambda: (api_json("GET", f"/api/cfw/status?overlay={box_id}")[1].get("status") or {}).get("state") == name)
+
+
+def play_url(box_id, url):
+    status, text = api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "url": url})
+    assert status == 200, text
+    return json.loads(text)["ruid"].upper()
+
+
+def test_stream_of_a_url_is_prepared_with_the_play_command(box, box_id, start):
+    """the encoder starts with the command, not with the box's request seconds later: the request gets the whole
+    stream from its start, from the one fetch, without the wait of encode.ffmpeg_stream_buffer_ms"""
+    source = RecordedSource()
+    set_setting("encode.ffmpeg_stream_buffer_ms", 3000)
+    sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL | CAP_RAM_STREAM, **start.next()), keep_open=True)
+    try:
+        report_state(box, box_id, start, 0)
+        ruid = play_url(box_id, source.url)
+        wait_until(lambda: len(source.fetches) == 1, timeout=5)
+        time.sleep(1.5)
+        begin = time.monotonic()
+        # in lower case, as the box asks: the prepared stream has its RUID in upper case
+        status, body = kept_connection_request(box, f"/v1/content/{ruid.lower()}")
+        assert time.monotonic() - begin < 2.5
+        assert status == 200 and len(source.fetches) == 1
+        flags = ogg_pages(body[4096:])
+        assert flags[0] & 0x02 and flags[-1] & 0x04
+        assert ogg_granule(body[-4096:]) >= int(2.5 * 48000)
+    finally:
+        sock.close()
+        source.server.shutdown()
+        reset_setting("encode.ffmpeg_stream_buffer_ms")
+
+
+def test_stream_of_a_url_is_not_prepared_while_the_box_plays(box, box_id, start):
+    """a playing box refuses the command: its stream goes on"""
+    source = RecordedSource()
+    sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL | CAP_RAM_STREAM, **start.next()), keep_open=True)
+    try:
+        report_state(box, box_id, start, 2)
+        play_url(box_id, source.url)
+        time.sleep(1.5)
+        assert source.fetches == []
+    finally:
+        sock.close()
+        source.server.shutdown()
+
+
+def test_stream_the_box_never_asks_for_ends(box, box_id, start):
+    """a radio plays on without an end: the encoder lets go of it 30 s after the command, long before the ring is
+    full; a request after that starts it again"""
+    opened, closed, stop = [], [], threading.Event()
+
+    class Radio(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            opened.append(time.monotonic())
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.end_headers()
+            header = io.BytesIO()
+            with wave.open(header, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(48000)
+            head = header.getvalue()
+            try:
+                self.wfile.write(head[:4] + b"\xff" * 4 + head[8:40] + b"\xff" * 4)
+                while not stop.wait(0.1):
+                    self.wfile.write(os.urandom(9600))
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            closed.append(time.monotonic())
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Radio)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL | CAP_RAM_STREAM, **start.next()), keep_open=True)
+    try:
+        report_state(box, box_id, start, 0)
+        ruid = play_url(box_id, f"http://127.0.0.1:{server.server_address[1]}/radio.wav")
+        wait_until(lambda: len(opened) == 1, timeout=5)
+        wait_until(lambda: closed, timeout=40)
+        assert 25 < closed[0] - opened[0] < 38
+        threading.Timer(3, stop.set).start()
+        status, body = kept_connection_request(box, f"/v1/content/{ruid.lower()}")
+        assert status == 200 and len(opened) == 2
+        assert ogg_pages(body[4096:])[0] & 0x02
+    finally:
+        stop.set()
+        sock.close()
+        server.shutdown()
+
+
+def test_stream_prepared_in_vain_starts_again_with_the_request(box, box_id, start):
+    """a source that failed when the command came, and a command the box was told to stop: the request of the box
+    still gets the whole stream"""
+    set_setting("encode.ffmpeg_stream_buffer_ms", 0)
+    sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL | CAP_RAM_STREAM, **start.next()), keep_open=True)
+    source = RecordedSource()
+    try:
+        report_state(box, box_id, start, 0)
+        source.fail.append(True)
+        ruid = play_url(box_id, source.url)
+        wait_until(lambda: len(source.fetches) == 1, timeout=5)
+        time.sleep(1)
+        status, body = kept_connection_request(box, f"/v1/content/{ruid}")
+        assert status == 200 and len(source.fetches) == 2
+        assert ogg_granule(body[-4096:]) >= int(2.5 * 48000)
+
+        ruid = play_url(box_id, source.url)
+        wait_until(lambda: len(source.fetches) == 3, timeout=5)
+        assert api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "stop"})[0] == 200
+        status, body = kept_connection_request(box, f"/v1/content/{ruid}")
+        assert status == 200 and len(source.fetches) == 4
+        assert ogg_granule(body[-4096:]) >= int(2.5 * 48000)
+    finally:
+        sock.close()
+        source.server.shutdown()
+        reset_setting("encode.ffmpeg_stream_buffer_ms")
+
+
+def test_box_reports_whether_it_plays_streams_from_ram(box, box_id, start):
+    """a box with capability bit 15 plays content answered with no-store from RAM only: the status and the box
+    list say so, for a box without the bit not, nor for a box whose CFW is switched off"""
+    for caps, expected in ((CAPS_ALL, False), (CAPS_ALL | CAP_RAM_STREAM, True)):
+        box.rtnl(cfw.hello(BUILD, caps, **start.next()))
+        wait_until(lambda: api_json("GET", f"/api/cfw/status?overlay={box_id}")[1].get("capabilities") == caps)
+        assert api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["ramStream"] is expected
+        entry = next(b for b in api_json("GET", "/api/cfw/boxes")[1]["boxes"] if b["id"] == box_id)
+        assert entry["ramStream"] is expected
+    set_setting("cfw.enabled", False, overlay=box_id)
+    try:
+        assert api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["ramStream"] is False
+        entry = next(b for b in api_json("GET", "/api/cfw/boxes")[1]["boxes"] if b["id"] == box_id)
+        assert entry["ramStream"] is False
+    finally:
+        reset_setting("cfw.enabled", overlay=box_id)
+
+
+def test_stream_of_a_url_keeps_its_start_with_the_sweep_on(box, box_id, start):
+    """the source of a URL the remote control plays sends its start at once, as Music Assistant does: with
+    the sweep of a webradio's prebuffer on, that start is still in the stream"""
+    audio = io.BytesIO()
+    with wave.open(audio, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(48000)
+        w.writeframes(os.urandom(48000 * 2 * 3))
+
+    class Source(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(len(audio.getvalue())))
+            self.end_headers()
+            self.wfile.write(audio.getvalue())
+
+        def log_message(self, *args):
+            pass
+
+    source = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Source)
+    threading.Thread(target=source.serve_forever, daemon=True).start()
+    set_setting("encode.ffmpeg_sweep_startup_buffer", True)
+    set_setting("encode.ffmpeg_stream_buffer_ms", 0)
+    sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL, **start.next()), keep_open=True)
+    try:
+        url = f"http://127.0.0.1:{source.server_address[1]}/track.wav"
+        status, text = api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "url": url})
+        assert status == 200, text
+        ruid = json.loads(text)["ruid"].upper()
+        status, body = kept_connection_request(box, f"/v1/content/{ruid}")
+        assert status == 200
+        last = body[-4096:]
+        pos = 0
+        while last.find(b"OggS", pos + 1) != -1:
+            pos = last.find(b"OggS", pos + 1)
+        granule = struct.unpack("<q", last[pos + 6:pos + 14])[0]
+        assert granule >= int(2.5 * 48000), granule
+    finally:
+        sock.close()
+        source.shutdown()
+        reset_setting("encode.ffmpeg_sweep_startup_buffer")
+        reset_setting("encode.ffmpeg_stream_buffer_ms")
+
+
+def test_purge_deletes_stream_tonies_no_box_played_last(box, box_id, start):
+    """the purge deletes a stream tonie whose deletion at the next play was missed, an empty leftover, and the
+    virtual tonies of library files that are gone or have another audio id; the stream tonie the box played
+    last, one younger than an hour and the tonie of a library file as it is stay"""
+    content = os.path.join(SANDBOX, "data", "content", "default")
+
+    def entry(ruid, source):
+        folder = os.path.join(content, ruid[:8].upper())
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, ruid[8:].upper() + ".json"), "w") as f:
+            json.dump({"source": source, "live": True, "nocloud": True, "hide": True}, f)
+        with open(os.path.join(folder, ruid[8:].upper()), "wb") as f:
+            f.write(b"\0")
+        return folder
+
+    taf = os.path.join(SANDBOX, "data", "library", "__purge.taf")
+    os.makedirs(os.path.dirname(taf), exist_ok=True)
+    with open(os.path.join(os.path.dirname(__file__), "..", "..", "contrib", "data", "www", "cfw", "event-notice-en.taf"), "rb") as f, open(taf, "wb") as w:
+        w.write(f.read())
+    sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL, **start.next()), keep_open=True)
+    try:
+        status, text = api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "url": "http://127.0.0.1:9/now.mp3"})
+        assert status == 200, text
+        current = json.loads(text)["ruid"].lower()
+        status, text = api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "file": "__purge.taf"})
+        assert status == 200, text
+        library = os.path.join(content, json.loads(text)["ruid"][:8].upper())
+    finally:
+        sock.close()
+    orphan = entry("60000001" + "76697274", "http://127.0.0.1:9/earlier.mp3")
+    empty = entry("60000002" + "76697274", "")
+    gone = entry("60000003" + "76697274", "lib://somewhere.taf")
+    changed = entry(f"{int(os.path.basename(library), 16) - 1:08x}" + "76697274", "lib://__purge.taf")
+    young = entry(f"{int(time.time()) + 600:08x}" + "76697274", "http://127.0.0.1:9/young.mp3")
+    try:
+        status, text = api("POST", "/api/cfw/purge")
+        assert status == 200, text
+        # the library tonie of test_virtual_tonie_plays_library_content, whose file is gone, may count too
+        assert json.loads(text)["stream"] == 2 and json.loads(text)["library"] >= 2
+        assert not os.path.exists(orphan) and not os.path.exists(empty)
+        assert not os.path.exists(gone) and not os.path.exists(changed)
+        assert os.path.exists(library) and os.path.exists(young)
+        assert os.path.exists(os.path.join(content, current[:8].upper(), current[8:].upper() + ".json"))
+    finally:
+        os.remove(taf)
+        for folder in (library, young):
+            for name in os.listdir(folder):
+                os.remove(os.path.join(folder, name))
+            os.rmdir(folder)
 
 
 def test_battery_report_shown_and_logged(box, box_id, start):
@@ -1385,3 +1947,95 @@ def test_setup_page_needs_a_firmware():
             runner.close()
         for build in (first, second):
             api("POST", "/api/cfw/firmware/delete", {"build": build, "platform": "cc3200"})
+
+
+# last in the module: the box is offline afterwards until its next record
+def test_goodbye_takes_the_box_offline_at_once(box, box_id, start):
+    box.rtnl(cfw.record(cfw.FUNC_BATTERY, cfw.battery(3900), **start.next()))
+    wait_until(lambda: box_entry(box)["online"])
+    box.rtnl(cfw.record(cfw.FUNC_GOODBYE, b"", **start.next()))
+    wait_until(lambda: not box_entry(box)["online"])
+    assert api_json("GET", f"/api/cfw/status?overlay={box_id}")[1]["online"] is False
+
+
+def test_picture_through_mqtt(box, box_id, start):
+    # the box's own picture while nothing plays; without a model the empty one; a stream has a name and a picture
+    config = Path(SANDBOX) / "config" / "tonieboxes.custom.json"
+    before = config.read_bytes() if config.exists() else None
+    broker = MqttBroker()
+    event_ruid = "0A0B0C0D500304E0"
+
+    def value(name):
+        return next((broker.value(t) for t in list(broker.published) if t.endswith("/" + name)), None) or ""
+
+    def picture(*frames):
+        box.rtnl(*frames)
+        return value("ContentPicture")
+
+    def stopped():
+        return picture(rtnl.frame(rtnl.log3(int(time.time()), 13)))
+
+    try:
+        config.write_text(json.dumps([{"id": "99-0001", "name": "Test", "img_src": "http://127.0.0.1:1/box.png"},
+                                      {"id": "99-0002", "name": "Local", "img_src": "/custom_img/box.png"}]))
+        set_setting("mqtt.hostname", "127.0.0.1")
+        set_setting("mqtt.port", broker.port)
+        set_setting("mqtt.enabled", True)
+        set_setting("boxModel", "", box_id)
+        wait_until(lambda: stopped().endswith("/img_empty.png"), timeout=30)
+        set_setting("boxModel", "99-0001", box_id)
+        wait_until(lambda: stopped() == "http://127.0.0.1:1/box.png")
+        # content of its own without an entry in the tonies list
+        def playing():
+            return cfw.record(rtnl.FUNC_AUDIO_ID_CC3200, struct.pack("<I", 0x19000001), group=20, **start.next())
+
+        wait_until(lambda: picture(playing()).endswith("/img_custom.png"))
+        # kept by the broker for Home Assistant after a restart, with the entity itself
+        assert any(t.endswith("/ContentPicture") and v.endswith("/img_custom.png") for t, v in list(broker.retained.items()))
+        assert any(t.endswith("/ContentPicture/config") for t in list(broker.retained))
+        assert not any(t.endswith("/Playback") for t in list(broker.retained))
+        # the hidden tonie of a URL, known only by the path of the content the box opens
+        set_setting("cfw.remote_control", True, box_id)
+        send_hello(box, start)
+        status, text = api("POST", f"/api/cfw/remote?overlay={box_id}", {"command": "play", "url": "http://127.0.0.1:9/picture.mp3"})
+        assert status == 200, text
+        ruid = json.loads(text)["ruid"].upper()
+
+        def opened(name):
+            return cfw.record(6480, f"CONTENT/{name[:8]}/{name[8:]}".encode() + bytes(9), group=22, **start.next())
+
+        wait_until(lambda: picture(opened(ruid), playing()).endswith("/img_cfw_stream.png"))
+        assert value("ContentTitle") == "Stream"
+        # another content after it is no stream any more
+        wait_until(lambda: picture(opened("0A0B0C0D500304E0"), playing()).endswith("/img_custom.png"))
+        assert value("ContentTitle") == "Unknown"
+        # the box says goodbye while it plays, then restarts while it plays: no end of the playback comes
+        wait_until(lambda: picture(cfw.record(cfw.FUNC_GOODBYE, b"", **start.next())) == "http://127.0.0.1:1/box.png")
+        assert value("Playback") == "OFF" and value("ContentTitle") == ""
+        wait_until(lambda: picture(playing()).endswith("/img_custom.png"))
+        start.sequence = 0
+        wait_until(lambda: picture(cfw.hello(BUILD, CAPS_ALL, **start.next())) == "http://127.0.0.1:1/box.png")
+        # an event tag plays nothing, and the box reports no end for it
+        assert api("POST", f"/api/cfw/tag?ruid={event_ruid}", {"kind": "event", "event": {"actions": [{"action": 1, "mode": 0, "value": 3}]}})[0] == 200
+        uid = cfw.tag_valid("E00403500D0C0B0A")
+        starting = rtnl.frame(rtnl.log3(int(time.time()), 11))
+        wait_until(lambda: picture(cfw.record(rtnl.FUNC_TAG_VALID_CC3200, uid, group=15, **start.next()), starting).endswith("/img_cfw_event.png"))
+        assert value("ContentTitle") == "Event-Tag" and value("Playback") == "OFF"
+        wait_until(lambda: picture(cfw.record(8630, uid, group=15, **start.next())) == "http://127.0.0.1:1/box.png")
+        assert value("ContentTitle") == "" and value("Playback") == "OFF"
+        set_setting("boxModel", "99-0002", box_id)
+        wait_until(lambda: stopped().startswith("http") and stopped().endswith("/custom_img/box.png"))
+        set_setting("boxModel", "99-0003", box_id)
+        wait_until(lambda: stopped().endswith("/img_empty.png"))
+    finally:
+        set_setting("mqtt.enabled", False)
+        reset_setting("mqtt.hostname")
+        reset_setting("mqtt.port")
+        reset_setting("boxModel", box_id)
+        api("POST", f"/api/cfw/tag?ruid={event_ruid}", {"kind": "none"})
+        reset_setting("cfw.remote_control", box_id)
+        if before is None:
+            config.unlink()
+        else:
+            config.write_bytes(before)
+        broker.close()

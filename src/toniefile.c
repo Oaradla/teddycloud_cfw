@@ -29,6 +29,9 @@ struct toniefile_s
 {
     const char *fullPath;
     FsFile *file;
+    stream_buffer_t *buffer; /* instead of the file: a stream kept in RAM */
+    size_t io_pos;           /* where the next write to the buffer goes */
+    const volatile bool_t *active; /* the buffer is written while it is true */
     size_t file_pos;
     size_t audio_length;
 
@@ -46,7 +49,50 @@ struct toniefile_s
     TonieboxAudioFileHeader taf;
     Sha1Context sha1;
     size_t taf_block_num;
+
+    /* toniefile_finish: the next packet that can fill the block ends the stream */
+    bool finishing;
+    bool finished;
 };
+
+/* the writes go to the file, or to the stream buffer: the header block in place, the rest appended */
+static error_t toniefile_write(toniefile_t *ctx, const void *data, size_t length)
+{
+    if (ctx->buffer == NULL)
+    {
+        return fsWriteFile(ctx->file, (void *)data, length);
+    }
+    error_t error;
+    if (ctx->io_pos < TONIEFILE_FRAME_SIZE)
+    {
+        error = stream_buffer_write_header(ctx->buffer, ctx->io_pos, data, length);
+    }
+    else if (ctx->io_pos == stream_buffer_end(ctx->buffer))
+    {
+        error = stream_buffer_append(ctx->buffer, data, length, ctx->active);
+    }
+    else
+    {
+        error = ERROR_INVALID_PARAMETER; /* the buffer is written once, in order */
+    }
+    if (error == NO_ERROR)
+    {
+        ctx->io_pos += length;
+    }
+    return error;
+}
+
+static void toniefile_seek(toniefile_t *ctx, size_t pos)
+{
+    if (ctx->buffer == NULL)
+    {
+        fsSeekFile(ctx->file, pos, SEEK_SET);
+    }
+    else
+    {
+        ctx->io_pos = pos;
+    }
+}
 
 static void toniefile_comment_add(uint8_t *buffer, size_t *length, const char *str)
 {
@@ -108,7 +154,7 @@ uint32_t toniefile_new_audio_ids(uint32_t count)
     return audio_id;
 }
 
-toniefile_t *toniefile_create(const char *fullPath, uint32_t audio_id, bool append, int32_t size)
+static toniefile_t *toniefile_open(const char *fullPath, stream_buffer_t *buffer, const volatile bool_t *active, uint32_t audio_id, bool append, int32_t size)
 {
     int err;
     TonieboxAudioFileHeader *tafHeader = NULL;
@@ -132,11 +178,21 @@ toniefile_t *toniefile_create(const char *fullPath, uint32_t audio_id, bool appe
 
     /* open file */
     ctx->fullPath = fullPath;
-    if (!fsFileExists(fullPath))
+    ctx->buffer = buffer;
+    ctx->active = active;
+    if (buffer != NULL)
+    {
+        TRACE_INFO("Create TAF in RAM\r\n");
+    }
+    else if (!fsFileExists(fullPath))
     {
         append = false;
     }
-    if (append)
+    if (buffer != NULL)
+    {
+        append = false;
+    }
+    else if (append)
     {
         ctx->file = fsOpenFileEx(fullPath, "r+");
         TRACE_INFO("Append to TAF: %s\n", fullPath);
@@ -167,7 +223,7 @@ toniefile_t *toniefile_create(const char *fullPath, uint32_t audio_id, bool appe
         TRACE_INFO("Create TAF: %s\n", fullPath);
     }
 
-    if (ctx->file == NULL)
+    if (ctx->file == NULL && buffer == NULL)
     {
         TRACE_ERROR("Cannot create / open file: %s\n", fullPath);
         fsCloseFile(ctx->file);
@@ -176,7 +232,7 @@ toniefile_t *toniefile_create(const char *fullPath, uint32_t audio_id, bool appe
         return NULL;
     }
     toniefile_write_header(ctx);
-    fsSeekFile(ctx->file, TONIEFILE_FRAME_SIZE, SEEK_SET);
+    toniefile_seek(ctx, TONIEFILE_FRAME_SIZE);
 
     /* init OPUS */
     ctx->enc = opus_encoder_create(OPUS_SAMPLING_RATE, OPUS_CHANNELS, OPUS_APPLICATION_AUDIO, &err);
@@ -217,7 +273,7 @@ toniefile_t *toniefile_create(const char *fullPath, uint32_t audio_id, bool appe
     bool_t customTags = true;
     if (customTags)
     {
-        toniefile_comment_add(comment_data, &comment_data_pos, "teddyCloud");
+        toniefile_comment_add(comment_data, &comment_data_pos, "TeddyCloud");
 
         int comments = 2;
         osMemcpy(&comment_data[comment_data_pos], &comments, sizeof(uint32_t));
@@ -271,12 +327,12 @@ toniefile_t *toniefile_create(const char *fullPath, uint32_t audio_id, bool appe
         while (ogg_stream_flush(&ctx->os, &og))
         {
             /* write the freshly padded block of frames*/
-            if (fsWriteFile(ctx->file, og.header, og.header_len) != NO_ERROR)
+            if (toniefile_write(ctx, og.header, og.header_len) != NO_ERROR)
             {
                 return NULL;
             }
             /* write the freshly padded block of frames*/
-            if (fsWriteFile(ctx->file, og.body, og.body_len) != NO_ERROR)
+            if (toniefile_write(ctx, og.body, og.body_len) != NO_ERROR)
             {
                 return NULL;
             }
@@ -336,6 +392,16 @@ toniefile_t *toniefile_create(const char *fullPath, uint32_t audio_id, bool appe
     return ctx;
 }
 
+toniefile_t *toniefile_create(const char *fullPath, uint32_t audio_id, bool append, int32_t size)
+{
+    return toniefile_open(fullPath, NULL, NULL, audio_id, append, size);
+}
+
+toniefile_t *toniefile_create_buffer(stream_buffer_t *buffer, const volatile bool_t *active, uint32_t audio_id, int32_t size)
+{
+    return toniefile_open(NULL, buffer, active, audio_id, false, size);
+}
+
 error_t toniefile_write_header(toniefile_t *ctx)
 {
     uint8_t buffer[TONIEFILE_FRAME_SIZE];
@@ -360,23 +426,77 @@ error_t toniefile_write_header(toniefile_t *ctx)
     osMemset(buffer, 0x00, sizeof(buffer));
     uint32_t proto_size = (uint32_t)toniefile_header(buffer, sizeof(buffer), &ctx->taf);
 
-    fsSeekFile(ctx->file, 0, SEEK_SET);
+    toniefile_seek(ctx, 0);
     uint8_t proto_be[4];
     proto_be[0] = proto_size >> 24;
     proto_be[1] = proto_size >> 16;
     proto_be[2] = proto_size >> 8;
     proto_be[3] = proto_size;
-    if (fsWriteFile(ctx->file, proto_be, sizeof(proto_be)) != NO_ERROR)
+    if (toniefile_write(ctx, proto_be, sizeof(proto_be)) != NO_ERROR)
     {
         return ERROR_WRITE_FAILED;
     }
 
-    fsSeekFile(ctx->file, 4, SEEK_SET);
-    if (fsWriteFile(ctx->file, buffer, proto_size) != NO_ERROR)
+    toniefile_seek(ctx, 4);
+    if (toniefile_write(ctx, buffer, proto_size) != NO_ERROR)
     {
         return ERROR_WRITE_FAILED;
     }
     return NO_ERROR;
+}
+
+error_t toniefile_finish(toniefile_t *ctx)
+{
+    int16_t silence[OPUS_CHANNELS * OPUS_FRAME_SIZE] = {0};
+    ctx->finishing = true;
+    /* a packet that cannot fill the block exactly leaves room for one more, so a few frames always do */
+    for (int frame = 0; frame < 8 && !ctx->finished; frame++)
+    {
+        error_t error = toniefile_encode(ctx, silence, OPUS_FRAME_SIZE - ctx->audio_frame_used);
+        if (error != NO_ERROR)
+        {
+            return error;
+        }
+    }
+    return ctx->finished ? NO_ERROR : ERROR_FAILURE;
+}
+
+bool toniefile_stream_ended(const char *fullPath, uint32_t *size)
+{
+    uint32_t length = 0;
+    if (fsGetFileSize(fullPath, &length) != NO_ERROR || length < 2 * TONIEFILE_FRAME_SIZE || length % TONIEFILE_FRAME_SIZE)
+    {
+        return false;
+    }
+    *size = length;
+    FsFile *file = fsOpenFile(fullPath, FS_FILE_MODE_READ);
+    if (file == NULL)
+    {
+        return false;
+    }
+    uint8_t *block = osAllocMem(TONIEFILE_FRAME_SIZE);
+    size_t got = 0;
+    bool ended = false;
+    if (block != NULL && fsSeekFile(file, length - TONIEFILE_FRAME_SIZE, FS_SEEK_SET) == NO_ERROR &&
+        fsReadFile(file, block, TONIEFILE_FRAME_SIZE, &got) == NO_ERROR && got == TONIEFILE_FRAME_SIZE)
+    {
+        size_t pos = 0;
+        while (pos + 27 <= TONIEFILE_FRAME_SIZE && !osMemcmp(&block[pos], "OggS", 4))
+        {
+            size_t segments = block[pos + 26];
+            size_t page = 27 + segments;
+            for (size_t i = 0; i < segments && pos + 27 + i < TONIEFILE_FRAME_SIZE; i++)
+            {
+                page += block[pos + 27 + i];
+            }
+            ended = (block[pos + 5] & 0x04) != 0;
+            pos += page;
+        }
+        ended = ended && pos == TONIEFILE_FRAME_SIZE;
+    }
+    osFreeMem(block);
+    fsCloseFile(file);
+    return ended;
 }
 
 error_t toniefile_close(toniefile_t *ctx)
@@ -388,9 +508,13 @@ error_t toniefile_close(toniefile_t *ctx)
 
     error_t error = toniefile_write_header(ctx);
 
-    fsCloseFile(ctx->file);
+    /* in RAM the header block now holds the real length and hash, for a box that starts again from 0 */
+    if (ctx->buffer == NULL)
+    {
+        fsCloseFile(ctx->file);
+    }
 
-    if (!isValidTaf(ctx->fullPath, true))
+    if (ctx->buffer == NULL && !isValidTaf(ctx->fullPath, true))
     {
         TRACE_ERROR("SHA1 not valid or length different for TAF %s. File may be corrupted!\r\n", ctx->fullPath);
     }
@@ -430,7 +554,7 @@ error_t toniefile_encode(toniefile_t *ctx, int16_t *sample_buffer, size_t sample
     uint8_t output_frame[TONIEFILE_FRAME_SIZE];
 
     // TRACE_INFO("samples_available: %" PRIuSIZE "\n", samples_available);
-    while (samples_processed < samples_available)
+    while (samples_processed < samples_available && !ctx->finished)
     {
         /* get the maximum copyable number of samples */
         size_t samples = OPUS_FRAME_SIZE - ctx->audio_frame_used;
@@ -462,6 +586,7 @@ error_t toniefile_encode(toniefile_t *ctx, int16_t *sample_buffer, size_t sample
                 frame_payload -= OPUS_PACKET_MINSIZE;
                 frame_payload_minified = true;
             }
+            bool last = ctx->finishing && !frame_payload_minified;
             if (frame_payload < OPUS_PACKET_MINSIZE - 1)
             {
                 TRACE_ERROR("Not enough space in this block, mini=%X, frame_payload=%i, page_remain=%i, reconstructed=%i\r\n", frame_payload_minified, frame_payload, page_remain, reconstructed);
@@ -507,7 +632,7 @@ error_t toniefile_encode(toniefile_t *ctx, int16_t *sample_buffer, size_t sample
             }
 
             /* we did not exactly hit the destination size and are close to block size. pad packet */
-            if (frame_payload - frame_len < OPUS_PACKET_PAD)
+            if (last || frame_payload - frame_len < OPUS_PACKET_PAD)
             {
                 int target_length = frame_payload;
 
@@ -534,7 +659,7 @@ error_t toniefile_encode(toniefile_t *ctx, int16_t *sample_buffer, size_t sample
             op.packet = output_frame;
             op.bytes = frame_len;
             op.b_o_s = 0;
-            op.e_o_s = 0;
+            op.e_o_s = last;
             op.granulepos = ctx->ogg_granule_position;
             op.packetno = ctx->ogg_packet_count;
 
@@ -558,11 +683,11 @@ error_t toniefile_encode(toniefile_t *ctx, int16_t *sample_buffer, size_t sample
                 ogg_page og;
                 while (ogg_stream_flush(&ctx->os, &og))
                 {
-                    if (fsWriteFile(ctx->file, og.header, og.header_len) != NO_ERROR)
+                    if (toniefile_write(ctx, og.header, og.header_len) != NO_ERROR)
                     {
                         return ERROR_FAILURE;
                     }
-                    if (fsWriteFile(ctx->file, og.body, og.body_len) != NO_ERROR)
+                    if (toniefile_write(ctx, og.body, og.body_len) != NO_ERROR)
                     {
                         return ERROR_FAILURE;
                     }
@@ -584,6 +709,7 @@ error_t toniefile_encode(toniefile_t *ctx, int16_t *sample_buffer, size_t sample
                         }
                     }
                 }
+                ctx->finished = last;
             }
             /* fill again */
             ctx->audio_frame_used = 0;
@@ -749,14 +875,37 @@ error_t ffmpeg_convert(char source[99][PATH_LEN], size_t source_len, size_t *cur
     return ffmpeg_stream(source, source_len, current_source, target_taf, skip_seconds, &active, &sweep, false, false);
 }
 
+static error_t ffmpeg_encode(char source[99][PATH_LEN], size_t source_len, size_t *current_source, const char *target_taf, stream_buffer_t *buffer, size_t skip_seconds, bool_t *active, bool_t *sweep, bool_t append, bool_t isStream);
+
 error_t ffmpeg_stream(char source[99][PATH_LEN], size_t source_len, size_t *current_source, const char *target_taf, size_t skip_seconds, bool_t *active, bool_t *sweep, bool_t append, bool_t isStream)
+{
+    return ffmpeg_encode(source, source_len, current_source, target_taf, NULL, skip_seconds, active, sweep, append, isStream);
+}
+
+error_t ffmpeg_stream_to_buffer(const char *source, size_t skip_seconds, stream_buffer_t *buffer, bool_t *active, bool_t *sweep)
+{
+    /* the source array is large (~400 KB): on the heap, not on the stack of the task */
+    char(*sources)[PATH_LEN] = osAllocMem(sizeof(char[99][PATH_LEN]));
+    if (sources == NULL)
+    {
+        stream_buffer_close(buffer, FALSE);
+        return ERROR_OUT_OF_MEMORY;
+    }
+    strncpy(sources[0], source, PATH_LEN - 1);
+    sources[0][PATH_LEN - 1] = '\0';
+    error_t error = ffmpeg_encode(sources, 1, NULL, NULL, buffer, skip_seconds, active, sweep, false, true);
+    osFreeMem(sources);
+    return error;
+}
+
+static error_t ffmpeg_encode(char source[99][PATH_LEN], size_t source_len, size_t *current_source, const char *target_taf, stream_buffer_t *buffer, size_t skip_seconds, bool_t *active, bool_t *sweep, bool_t append, bool_t isStream)
 {
     TRACE_INFO("Encode %" PRIuSIZE " sources: \r\n", source_len);
     for (size_t i = 0; i < source_len; i++)
     {
         TRACE_INFO(" %s\r\n", source[i]);
     }
-    TRACE_INFO("as TAF to %s\r\n", target_taf);
+    TRACE_INFO("as TAF to %s\r\n", buffer != NULL ? "RAM" : target_taf);
     if (skip_seconds > 0)
     {
         TRACE_INFO(" and skip %" PRIuSIZE " seconds\r\n", skip_seconds);
@@ -781,6 +930,10 @@ error_t ffmpeg_stream(char source[99][PATH_LEN], size_t source_len, size_t *curr
     ffmpeg_pipe = ffmpeg_decode_audio_start_skip(source[*current_source], skip_seconds, skip_bytes);
     if (ffmpeg_pipe == NULL)
     {
+        if (buffer != NULL)
+        {
+            stream_buffer_close(buffer, FALSE);
+        }
         return ERROR_ABORTED;
     }
 
@@ -789,13 +942,19 @@ error_t ffmpeg_stream(char source[99][PATH_LEN], size_t source_len, size_t *curr
     {
         size = get_settings()->encode.stream_max_size - TONIE_HEADER_LENGTH;
     }
-    toniefile_t *taf = toniefile_create(target_taf, toniefile_new_audio_ids(1), append, size);
+    toniefile_t *taf = buffer != NULL ? toniefile_create_buffer(buffer, active, toniefile_new_audio_ids(1), size)
+                                      : toniefile_create(target_taf, toniefile_new_audio_ids(1), append, size);
     if (!taf)
     {
         TRACE_ERROR("toniefile_create() failed, aborting\r\n");
         ffmpeg_decode_audio_end(ffmpeg_pipe, error);
+        if (buffer != NULL)
+        {
+            stream_buffer_close(buffer, FALSE);
+        }
         return ERROR_ABORTED;
     }
+    bool_t ended = FALSE;
 
     int16_t sample_buffer[2 * 4096];
     size_t samples = sizeof(sample_buffer) / sizeof(uint16_t);
@@ -842,6 +1001,14 @@ error_t ffmpeg_stream(char source[99][PATH_LEN], size_t source_len, size_t *curr
             else
             {
                 TRACE_INFO("Encoded all sources\r\n");
+                if (isStream && toniefile_finish(taf) != NO_ERROR)
+                {
+                    TRACE_WARNING("Could not end the stream with an end of stream page\r\n");
+                }
+                else
+                {
+                    ended = TRUE;
+                }
             }
             break;
         }
@@ -858,10 +1025,6 @@ error_t ffmpeg_stream(char source[99][PATH_LEN], size_t source_len, size_t *curr
     if (!(*active))
     {
         TRACE_INFO("Encoding aborted, active flag set to false\r\n");
-    }
-    else
-    {
-        *active = false;
     }
 
     if (error == ERROR_END_OF_STREAM)
@@ -882,6 +1045,12 @@ error_t ffmpeg_stream(char source[99][PATH_LEN], size_t source_len, size_t *curr
         ffmpeg_decode_audio_end(ffmpeg_pipe, error);
     }
     toniefile_close(taf);
+    if (buffer != NULL)
+    {
+        stream_buffer_close(buffer, ended);
+    }
+    /* a stream is sent until the encoder is no longer active: only after the close is its last block in the file */
+    *active = false;
 
     if (error == NO_ERROR)
     {
@@ -891,7 +1060,7 @@ error_t ffmpeg_stream(char source[99][PATH_LEN], size_t source_len, size_t *curr
     {
         TRACE_INFO("TAF encoding stopped (streaming)\r\n");
     }
-    else
+    else if (target_taf != NULL)
     {
         TRACE_ERROR("TAF encoding failed, deleting TAF\r\n");
         fsDeleteFile(target_taf);

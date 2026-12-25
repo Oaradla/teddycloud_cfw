@@ -27,7 +27,7 @@
  * starts keeps saying that the count runs too fast or too slow: so it follows a cell that ages,
  * and a few days in the cold do not change it much.
  *
- * Pure logic without teddyCloud dependencies, so that it can be tested on its
+ * Pure logic without TeddyCloud dependencies, so that it can be tested on its
  * own.
  */
 #include <stdbool.h>

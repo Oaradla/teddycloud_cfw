@@ -107,5 +107,8 @@ bool cfw_zip_next(const uint8_t *zip, size_t length, size_t *pos, cfw_zip_entry_
 bool cfw_page_label(const uint8_t *page, size_t size, char *label, size_t labelSize);
 /* the content of <meta name="<name>" content="..."> of a setup page, as cfw_page_label */
 bool cfw_page_meta(const uint8_t *page, size_t size, const char *name, char *label, size_t labelSize);
+/* the granule position (48 kHz samples since the start) of the last Ogg page in a TAF block that ends a packet;
+   false when the block holds no such page */
+bool cfw_taf_block_granule(const uint8_t *block, size_t length, uint64_t *granule);
 /* version (CFW_x.y.z) is older than than; false when either is no such version */
 bool cfw_version_older(const char *version, const char *than);

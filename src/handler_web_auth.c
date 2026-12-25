@@ -529,7 +529,7 @@ static bool save_users_unlocked(void)
         cJSON *entry = cJSON_CreateObject();
         cJSON_AddStringToObject(entry, "username", u->username);
         cJSON_AddStringToObject(entry, "password", u->hash);
-        /* an older teddyCloud reads salt/hash: empty ones make it refuse the login instead of turning it off */
+        /* an older TeddyCloud reads salt/hash: empty ones make it refuse the login instead of turning it off */
         cJSON_AddStringToObject(entry, "salt", "");
         cJSON_AddStringToObject(entry, "hash", "");
         cJSON_AddStringToObject(entry, "level", acl_level_name(u->level));
@@ -1364,6 +1364,11 @@ static error_t send_json_status(HttpConnection *connection, uint_t status, cJSON
     httpPrepareHeader(connection, "application/json; charset=utf-8", osStrlen(body));
     connection->response.statusCode = status;
     connection->response.noCache = TRUE;
+    /* a request body left unread would be taken for the start of the next request on this connection */
+    if (connection->request.chunkedEncoding ? !connection->request.lastChunk : connection->request.byteCount > 0)
+    {
+        connection->response.keepAlive = FALSE;
+    }
     if (token != NULL || clear_cookie)
     {
         set_session_cookie(connection, token, clear_cookie);
@@ -1530,6 +1535,15 @@ static const char *const public_api[] = {
     "/api/auth/refresh-token",
     NULL};
 
+/* the pictures MQTT reports when no cached picture fits: of unknown content, a stream, an event tag */
+static const char *const mqtt_pictures[] = {
+    "/img_custom.png",
+    "/img_unknown.png",
+    "/img_empty.png",
+    "/img_cfw_stream.png",
+    "/img_cfw_event.png",
+    NULL};
+
 /* what a login may do that still has to change its password */
 static const char *const password_change_api[] = {
     "/api/auth/users/updatePassword",
@@ -1555,7 +1569,6 @@ static bool in_list(const char *const *list, const char_t *uri)
 
 bool web_auth_is_public_request(const char_t *uri, const char_t *method)
 {
-    (void)method;
     if (uri == NULL)
     {
         return false;
@@ -1571,6 +1584,12 @@ bool web_auth_is_public_request(const char_t *uri, const char_t *method)
         return true;
     }
     if (!osStrncmp(uri, "/web", 4) && (uri[4] == '\0' || uri[4] == '/'))
+    {
+        return true;
+    }
+    /* the pictures MQTT names for Home Assistant, which fetches them without a session */
+    if (method != NULL && !osStrcasecmp(method, "GET") &&
+        ((!osStrncmp(uri, "/cache/", 7) && osStrcmp(uri, "/cache/stats.html") != 0) || in_list(mqtt_pictures, uri)))
     {
         return true;
     }

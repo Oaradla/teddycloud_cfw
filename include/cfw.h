@@ -1,7 +1,7 @@
 #pragma once
 
 /* Support for boxes running the CC3200 custom firmware (CFW): its extension protocol
-   and its firmware update. With cfw.enabled off, teddyCloud behaves as without it. */
+   and its firmware update. With cfw.enabled off, TeddyCloud behaves as without it. */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -23,7 +23,16 @@ bool_t cfw_rtnl_idle(HttpConnection *connection);
    for switching back. A box without the CFW gets a notice in cfw.event_notice_language instead */
 bool cfw_tag_is_event(settings_t *settings, uint64_t ruid);
 bool cfw_tag_is_event_ruid(settings_t *settings, const char *ruid);
+/* the box runs the event of this tag itself (custom firmware) instead of playing something */
+bool cfw_runs_event_tag(settings_t *settings, uint64_t uid);
 bool cfw_is_virtual_ruid(const char *ruid);
+/* the hidden tonie of a URL the remote control plays, not that of a library file */
+bool cfw_is_stream_ruid(const char *ruid, settings_t *settings);
+/* the CFW is enabled for the box and the box keeps a stream in RAM (capability bit 15): only such a box gets
+   content with Cache-Control: no-store, which it never writes to its card */
+bool cfw_box_ram_stream(settings_t *settings);
+/* TeddyCloud has a content entry for the RUID; asking does not create one */
+bool cfw_content_known(const char *ruid, settings_t *settings);
 bool cfw_event_content(HttpConnection *connection, const char_t *uri, client_ctx_t *client_ctx, const char *ruid, error_t *result);
 /* an accepted request of the box: the header X-CFW-Build (cfwBuild, 0: none) tells that it comes from the CFW
    and its build; a request without it comes from the original firmware, whose build is
@@ -61,5 +70,6 @@ error_t handleApiCfwFirmwareUpload(HttpConnection *connection, const char_t *uri
 error_t handleApiCfwFirmwareEdit(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx);
 error_t handleApiCfwFirmwareDelete(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx);
 error_t handleApiCfwFirmwareGithub(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx);
+error_t handleApiCfwPurge(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx);
 error_t handleApiCfwFirmwareGithubDownload(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx);
 error_t handleApiCfwDeliver(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx);

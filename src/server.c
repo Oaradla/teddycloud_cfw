@@ -72,6 +72,7 @@
 #include "stdbool.h"              // for true, bool, false
 #include "tls.h"                  // for _TlsContext, tlsLoadCertificate
 #include "tls_adapter.h"          // for tls_context_key_log_init, tlsCache
+#include "tls_cipher_suites.h"
 #include "toniebox_state.h"       // for get_toniebox_state, get_toniebox_s...
 #include "toniebox_state_type.h"  // for toniebox_state_box_t, toniebox_sta...
 #include "toniesJson.h"           // for tonieboxes_update, tonies_deinit
@@ -207,6 +208,7 @@ request_type_t request_paths[] = {
     {REQ_POST, "/api/cfw/firmware/edit", SERTY_WEB, &handleApiCfwFirmwareEdit},
     {REQ_POST, "/api/cfw/firmware/delete", SERTY_WEB, &handleApiCfwFirmwareDelete},
     {REQ_POST, "/api/cfw/firmware/githubDownload", SERTY_WEB, &handleApiCfwFirmwareGithubDownload},
+    {REQ_POST, "/api/cfw/purge", SERTY_WEB, &handleApiCfwPurge},
     {REQ_POST, "/api/cfw/firmware/github", SERTY_WEB, &handleApiCfwFirmwareGithub},
     {REQ_GET, "/api/cfw/firmware/package", SERTY_WEB, &handleApiCfwFirmwarePackage},
     {REQ_GET, "/api/cfw/firmware/esp32Image", SERTY_WEB, &handleApiCfwFirmwareEsp32Image},
@@ -319,6 +321,17 @@ error_t handleCacheDownload(HttpConnection *connection, const char_t *uri, const
         {
             TRACE_WARNING("Failed, server reported 404 for '%s' cached: '%s'\r\n", entry->original_url, entry->cached_url);
             return ERROR_NOT_FOUND;
+        }
+        /* a custom picture is no download: it is served under its cache name, which a client without a
+         * session (Home Assistant) gets from MQTT, while /custom_img/ keeps its visibility per user */
+        const char *local = entry->original_url + (entry->original_url[0] == '/');
+        if (!osStrncmp(local, "custom_img/", 11) && !osStrstr(local, "..") && !osStrchr(local, '\\'))
+        {
+            char *path = custom_asprintf("%s/%s", client_ctx->settings->core.wwwdir, local);
+            connection->response.maxAge = 3600;
+            error_t err = httpExtSendResponse(connection, path);
+            osFreeMem(path);
+            return err;
         }
         TRACE_INFO("Failed to fetch, redirecting instead: '%s' cached: '%s'\r\n", entry->original_url, entry->cached_url);
         return httpSendRedirectResponse(connection, 301, entry->original_url);
@@ -613,7 +626,7 @@ error_t httpServerRequestCallback(HttpConnection *connection, const char_t *uri,
         }
 
         checkSecMitHandlers(connection, uri, connection->request.queryString, client_ctx);
-        /* the lock keeps an unprotected teddyCloud from being used publicly; with the web login
+        /* the lock keeps an unprotected TeddyCloud from being used publicly; with the web login
          * it would only let anyone lock out the owners until a restart (the warning stays) */
         if (isSecMitIncident(connection) && get_settings()->security_mit.lockAccess && !web_auth_requires_login())
         {
@@ -835,6 +848,24 @@ static error_t httpServerLoadCertificate(
     return error;
 }
 
+/* cfw.fast_tls: the order of the server instead of that of the client. A client with GCM, so every one but the
+   CC3200 box, still gets its key exchange with forward secrecy; the CC3200 box offers none of the first five and
+   gets the plain RSA key exchange */
+static const uint16_t fast_tls_suites[] = {
+    TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+    TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+    TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384,
+    TLS_DHE_RSA_WITH_AES_256_GCM_SHA384,
+    TLS_DHE_RSA_WITH_AES_128_GCM_SHA256,
+    TLS_RSA_WITH_AES_256_CBC_SHA,
+    TLS_RSA_WITH_AES_128_CBC_SHA256,
+    TLS_RSA_WITH_AES_256_CBC_SHA256,
+    TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256,
+    TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
+    TLS_DHE_RSA_WITH_AES_256_CBC_SHA,
+    TLS_RSA_WITH_AES_128_CBC_SHA,
+};
+
 static error_t httpServerSelectBoxCertificate(
     TlsContext *tlsContext,
     const char_t *selectedProtocol)
@@ -851,6 +882,14 @@ static error_t httpServerSelectBoxCertificate(
     else
     {
         TRACE_DEBUG("Box TLS has no SNI hostname; selecting TB1 certificate\r\n");
+        if (get_settings()->cfw.enabled && get_settings()->cfw.fast_tls)
+        {
+            error_t error = tlsSetCipherSuites(tlsContext, fast_tls_suites, arraysize(fast_tls_suites));
+            if (error)
+            {
+                return error;
+            }
+        }
     }
 
     return httpServerLoadCertificate(tlsContext, useTb2Certificate);
@@ -1135,7 +1174,7 @@ void server_init(bool test)
 {
     if (test)
     {
-        printf("Docker container started teddyCloud for testing, running smoke test.\r\n");
+        printf("Docker container started TeddyCloud for testing, running smoke test.\r\n");
     }
 
     mutex_manager_init();

@@ -205,6 +205,11 @@ size_t httpExtFormatResponseHeader(HttpConnection *connection, char *p)
         p += osSprintf(p, "Content-Range: %s\r\n", connection->response.contentRange);
     }
 
+    if (connection->response.noStore)
+    {
+        p += osSprintf(p, "Cache-Control: no-store\r\n");
+    }
+
     /* hardening headers for the web UI (not sent to the boxes) */
     if (!connection->private.api_access_only)
     {
@@ -215,7 +220,7 @@ size_t httpExtFormatResponseHeader(HttpConnection *connection, char *p)
             p += osSprintf(p, "X-Frame-Options: SAMEORIGIN\r\n");
             embedders = "";
         }
-        /* files of the users (library, content, pictures) never run as a page of teddyCloud */
+        /* files of the users (library, content, pictures) never run as a page of TeddyCloud */
         const char *uri = connection->request.uri;
         bool sandbox = !osStrncmp(uri, "/content/", 9) || !osStrncmp(uri, "/custom_img/", 12);
         p += osSprintf(p, "Content-Security-Policy: frame-ancestors 'self'%s%s%s\r\n", embedders[0] ? " " : "", embedders, sandbox ? "; sandbox" : "");
@@ -507,10 +512,13 @@ error_t httpExtSendResponseStreamUnsafe(HttpConnection *connection, const char_t
          }
       }
 
+      // The encoder's state before the read: a block it appended after this read and before it
+      // turned inactive is read in the next round
+      bool_t encoding = isStream && connection->private.client_ctx.state->box.stream_ctx.active;
       // Read data from the specified file
       error = fsReadFile(file, connection->buffer, n, &n);
       // End of input stream?
-      if (isStream && error == ERROR_END_OF_FILE && connection->private.client_ctx.state->box.stream_ctx.active)
+      if (encoding && error == ERROR_END_OF_FILE)
       {
          osDelayTask(100);
          error = httpCloseStream(connection); // Test connection??? won't work TODO: exit after some seconds

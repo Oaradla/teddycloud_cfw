@@ -1539,7 +1539,7 @@ error_t file_save_end(void *in_ctx)
     return NO_ERROR;
 }
 
-/* uploaded box certificates include private.der, keep them readable by teddyCloud only */
+/* uploaded box certificates include private.der, keep them readable by TeddyCloud only */
 static error_t file_save_start_cert(void *in_ctx, const char *name, const char *filename)
 {
     error_t error = file_save_start(in_ctx, name, filename);
@@ -6155,6 +6155,18 @@ error_t getTagInfoJson(char ruid[17], cJSON *jsonTarget, bool_t validate, client
                 cJSON_ReplaceItemInObject(eventInfo, "picture", cJSON_CreateString(client_ctx->settings->cfw.event_image));
                 cJSON_AddItemToObject(jsonEntry, "sourceInfo", eventInfo);
                 cJSON_AddBoolToObject(jsonEntry, "cfwEvent", true);
+            }
+            else if (cfw_is_virtual_ruid(ruid) && tafInfo->json.source != NULL && osStrncmp(tafInfo->json.source, "lib://", 6))
+            {
+                /* the hidden tonie of a URL the remote control plays: a name and a picture instead of its RUID */
+                cJSON_DeleteItemFromObject(jsonEntry, "sourceInfo");
+                cJSON *jsonSourceInfo = cJSON_CreateObject();
+                addToniesJsonInfoJson(NULL, "", jsonSourceInfo);
+                cJSON *streamInfo = cJSON_DetachItemFromObject(jsonSourceInfo, "tonieInfo");
+                cJSON_Delete(jsonSourceInfo);
+                cJSON_ReplaceItemInObject(streamInfo, "series", cJSON_CreateString("Stream"));
+                cJSON_ReplaceItemInObject(streamInfo, "picture", cJSON_CreateString(client_ctx->settings->cfw.stream_image));
+                cJSON_AddItemToObject(jsonEntry, "sourceInfo", streamInfo);
             }
 
             if (cJSON_IsArray(jsonTarget))

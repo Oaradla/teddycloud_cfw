@@ -111,6 +111,8 @@ typedef struct
     bool ffmpeg_sweep_startup_buffer;
     uint32_t ffmpeg_sweep_delay_ms;
     uint32_t stream_max_size;
+    bool stream_in_ram;
+    uint32_t stream_ram_size;
     bool use_frontend;
 
 } settings_encode_t;
@@ -466,7 +468,9 @@ typedef struct
     bool force_box_settings;
     bool setup_page_update;
     bool global_resume;
+    bool fast_tls;
     char *event_image;
+    char *stream_image;
     uint32_t event_notice_language;
     settings_cfw_box_t box;
     settings_cfw_update_t update;

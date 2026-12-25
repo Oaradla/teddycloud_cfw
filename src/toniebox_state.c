@@ -151,7 +151,8 @@ void tbs_playback(client_ctx_t *client_ctx, toniebox_state_playback_t playback)
         {
             client_ctx->state->box.stream_ctx.active = false;
         }
-        if (client_ctx->state->tag.valid)
+        /* the stream prepared for a play command is not the one that stopped */
+        if (client_ctx->state->tag.valid && !stream_ram_prepared(&client_ctx->state->box.stream_ctx))
         {
             /* a stream in RAM is not continued after its playback stopped: its audio goes from memory */
             stream_ram_stop(&client_ctx->state->box.stream_ctx, TRUE);

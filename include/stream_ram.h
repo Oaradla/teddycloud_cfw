@@ -18,6 +18,13 @@
 bool_t stream_ram_wanted(settings_t *settings, const char *ruid);
 /* answers the box's content request of a stream tonie from RAM */
 error_t stream_ram_serve(HttpConnection *connection, client_ctx_t *client_ctx, tonie_info_t *tonieInfo, const char *ruid);
+/* starts the encoder of a stream tonie the box was just told to play, so its audio waits when the box asks for it:
+   until then the box sets up its connection, which takes a CC3200 seconds. Replaces the box's stream */
+void stream_ram_prepare(client_ctx_t *client_ctx, const char *ruid);
+/* whether the box's stream was prepared and the box did not ask for it yet */
+bool_t stream_ram_prepared(stream_ctx_t *stream_ctx);
+/* drops the prepared stream of ruid (NULL: any) the box did not ask for; one it asked for goes on */
+void stream_ram_cancel(stream_ctx_t *stream_ctx, const char *ruid);
 /* stops the encoder of the box's RAM stream; drop: its buffer goes once no connection reads it */
 void stream_ram_stop(stream_ctx_t *stream_ctx, bool_t drop);
 /* copies the length bytes at pos of the box's RAM stream of ruid, when it holds them: FALSE without such a stream

@@ -24,6 +24,7 @@ struct stream_ram_s
     bool_t sweep;
     bool_t active; /* the encoder runs while it is true */
     bool_t quit;   /* the encoder ended */
+    bool_t served; /* the box asked for it; FALSE while it was only prepared for a play command */
     error_t error;
     uint32_t refs; /* the box state and the encoder task, under MUTEX_STREAM_RAM */
     OsTaskParameters taskParams;
@@ -121,6 +122,29 @@ bool_t stream_ram_running(stream_ctx_t *stream_ctx)
     return running;
 }
 
+/* whether the box's stream was prepared and not asked for yet; ruid NULL: any */
+static bool_t stream_ram_waits(stream_ctx_t *stream_ctx, const char *ruid)
+{
+    mutex_lock(MUTEX_STREAM_RAM);
+    stream_ram_t *ram = stream_ctx->ram;
+    bool_t waits = ram != NULL && !ram->served && (ruid == NULL || !osStrcasecmp(ram->ruid, ruid));
+    mutex_unlock(MUTEX_STREAM_RAM);
+    return waits;
+}
+
+bool_t stream_ram_prepared(stream_ctx_t *stream_ctx)
+{
+    return stream_ram_waits(stream_ctx, NULL);
+}
+
+void stream_ram_cancel(stream_ctx_t *stream_ctx, const char *ruid)
+{
+    if (stream_ram_waits(stream_ctx, ruid))
+    {
+        stream_ram_stop(stream_ctx, TRUE);
+    }
+}
+
 /* a new RAM stream of the box, which replaces the one it had; NULL when out of memory */
 static stream_ram_t *stream_ram_start(client_ctx_t *client_ctx, tonie_info_t *tonieInfo, const char *ruid, bool_t sweep)
 {
@@ -174,6 +198,32 @@ static stream_ram_t *stream_ram_start(client_ctx_t *client_ctx, tonie_info_t *to
     return ram;
 }
 
+void stream_ram_prepare(client_ctx_t *client_ctx, const char *ruid)
+{
+    if (!stream_ram_wanted(client_ctx->settings, ruid))
+    {
+        return;
+    }
+    char text[17];
+    osStrncpy(text, ruid, sizeof(text) - 1);
+    text[sizeof(text) - 1] = '\0';
+    tonie_info_t *tonieInfo = getTonieInfoFromRuid(text, false, client_ctx->settings);
+    if (tonieInfo == NULL)
+    {
+        return;
+    }
+    if (tonieInfo->json._source_type == CT_SOURCE_STREAM)
+    {
+        /* without the sweep, which drops the start of the stream: only a request does that */
+        stream_ram_t *ram = stream_ram_start(client_ctx, tonieInfo, text, FALSE);
+        if (ram != NULL)
+        {
+            stream_ram_unref(ram);
+        }
+    }
+    freeTonieInfo(tonieInfo);
+}
+
 error_t stream_ram_serve(HttpConnection *connection, client_ctx_t *client_ctx, tonie_info_t *tonieInfo, const char *ruid)
 {
     settings_t *settings = client_ctx->settings;
@@ -190,7 +240,9 @@ error_t stream_ram_serve(HttpConnection *connection, client_ctx_t *client_ctx, t
     bool_t past_end = FALSE;
     mutex_lock(MUTEX_STREAM_RAM);
     if (stream_ctx->ram != NULL && !osStrcmp(stream_ctx->ram->ruid, ruid) && offset < size &&
-        stream_buffer_holds(stream_ctx->ram->buffer, offset))
+        stream_buffer_holds(stream_ctx->ram->buffer, offset) &&
+        /* one prepared in vain, such as from a source that was not ready yet, starts again */
+        (stream_ctx->ram->served || !stream_ctx->ram->quit || stream_ctx->ram->error == NO_ERROR))
     {
         /* a stream whose source ended has nothing behind its end */
         past_end = offset >= TONIEFILE_FRAME_SIZE && stream_buffer_closed(stream_ctx->ram->buffer, NULL) &&
@@ -199,6 +251,7 @@ error_t stream_ram_serve(HttpConnection *connection, client_ctx_t *client_ctx, t
         {
             ram = stream_ctx->ram;
             ram->refs++;
+            ram->served = TRUE;
         }
     }
     mutex_unlock(MUTEX_STREAM_RAM);
@@ -231,6 +284,7 @@ error_t stream_ram_serve(HttpConnection *connection, client_ctx_t *client_ctx, t
             return ERROR_OUT_OF_MEMORY;
         }
         started = TRUE;
+        ram->served = TRUE;
         if (sweep)
         {
             osDelayTask(settings->encode.ffmpeg_sweep_delay_ms);

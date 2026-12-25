@@ -72,6 +72,7 @@
 #include "stdbool.h"              // for true, bool, false
 #include "tls.h"                  // for _TlsContext, tlsLoadCertificate
 #include "tls_adapter.h"          // for tls_context_key_log_init, tlsCache
+#include "tls_cipher_suites.h"
 #include "toniebox_state.h"       // for get_toniebox_state, get_toniebox_s...
 #include "toniebox_state_type.h"  // for toniebox_state_box_t, toniebox_sta...
 #include "toniesJson.h"           // for tonieboxes_update, tonies_deinit
@@ -847,6 +848,24 @@ static error_t httpServerLoadCertificate(
     return error;
 }
 
+/* cfw.fast_tls: the order of the server instead of that of the client. A client with GCM, so every one but the
+   CC3200 box, still gets its key exchange with forward secrecy; the CC3200 box offers none of the first five and
+   gets the plain RSA key exchange */
+static const uint16_t fast_tls_suites[] = {
+    TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+    TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+    TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384,
+    TLS_DHE_RSA_WITH_AES_256_GCM_SHA384,
+    TLS_DHE_RSA_WITH_AES_128_GCM_SHA256,
+    TLS_RSA_WITH_AES_256_CBC_SHA,
+    TLS_RSA_WITH_AES_128_CBC_SHA256,
+    TLS_RSA_WITH_AES_256_CBC_SHA256,
+    TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256,
+    TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
+    TLS_DHE_RSA_WITH_AES_256_CBC_SHA,
+    TLS_RSA_WITH_AES_128_CBC_SHA,
+};
+
 static error_t httpServerSelectBoxCertificate(
     TlsContext *tlsContext,
     const char_t *selectedProtocol)
@@ -863,6 +882,14 @@ static error_t httpServerSelectBoxCertificate(
     else
     {
         TRACE_DEBUG("Box TLS has no SNI hostname; selecting TB1 certificate\r\n");
+        if (get_settings()->cfw.enabled && get_settings()->cfw.fast_tls)
+        {
+            error_t error = tlsSetCipherSuites(tlsContext, fast_tls_suites, arraysize(fast_tls_suites));
+            if (error)
+            {
+                return error;
+            }
+        }
     }
 
     return httpServerLoadCertificate(tlsContext, useTb2Certificate);

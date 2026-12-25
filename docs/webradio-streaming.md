@@ -44,7 +44,9 @@ before.
   apply.
 - The encoder stops when the box reports that its playback stopped, at the
   box's next stream, at the stop command, or when no connection was attached
-  for 5 minutes. A box that pauses keeps its connection attached.
+  for 5 minutes. A box that pauses keeps its connection attached. A stream
+  prepared for a play command stops after 30 seconds if the box never asks for
+  it.
 - A box with the custom firmware that reports capability bit 15 (the ESP32
   box) gets the answer with `Cache-Control: no-store`, plays the content from
   RAM as well and never writes it to its SD card; `/api/cfw/boxes` and

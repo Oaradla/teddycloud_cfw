@@ -17,10 +17,13 @@ struct stream_buffer_s
     uint32_t end;        /* behind the last byte written, from STREAM_BUFFER_HEADER on */
     uint32_t read_pos;   /* the position read last */
     systime_t read_time; /* when it was read, or the last connection went */
+    uint32_t expect_ms;  /* how long the writer goes on without a first connection, 0: no limit */
+    systime_t expect_time;
     uint32_t readers;    /* connections attached: while one is, the writer waits without a limit */
     bool_t closed;
     bool_t ended;
     bool_t aborted;
+    bool_t expired; /* the first connection did not come in time */
 };
 
 /* the oldest offset the ring still holds */
@@ -108,6 +111,12 @@ error_t stream_buffer_append(stream_buffer_t *sb, const void *data, size_t lengt
             osReleaseMutex(&sb->mutex);
             return ERROR_ABORTED;
         }
+        if (sb->expect_ms != 0 && osGetSystemTime() - sb->expect_time > sb->expect_ms)
+        {
+            sb->expired = TRUE;
+            osReleaseMutex(&sb->mutex);
+            return ERROR_TIMEOUT;
+        }
         /* room up to the bytes kept before the position read last */
         uint32_t keep_from = sb->read_pos > STREAM_BUFFER_HEADER + sb->keep ? sb->read_pos - (uint32_t)sb->keep : STREAM_BUFFER_HEADER;
         if (keep_from < oldest(sb))
@@ -145,11 +154,25 @@ error_t stream_buffer_append(stream_buffer_t *sb, const void *data, size_t lengt
     return NO_ERROR;
 }
 
-void stream_buffer_attach(stream_buffer_t *sb)
+void stream_buffer_expect_reader(stream_buffer_t *sb, uint32_t wait_ms)
 {
     osAcquireMutex(&sb->mutex);
-    sb->readers++;
+    sb->expect_ms = wait_ms;
+    sb->expect_time = osGetSystemTime();
     osReleaseMutex(&sb->mutex);
+}
+
+bool_t stream_buffer_attach(stream_buffer_t *sb)
+{
+    osAcquireMutex(&sb->mutex);
+    bool_t attached = !sb->expired;
+    if (attached)
+    {
+        sb->readers++;
+        sb->expect_ms = 0;
+    }
+    osReleaseMutex(&sb->mutex);
+    return attached;
 }
 
 void stream_buffer_detach(stream_buffer_t *sb)

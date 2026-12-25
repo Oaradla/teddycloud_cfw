@@ -1035,6 +1035,53 @@ def test_stream_of_a_url_is_not_prepared_while_the_box_plays(box, box_id, start)
         source.server.shutdown()
 
 
+def test_stream_the_box_never_asks_for_ends(box, box_id, start):
+    """a radio plays on without an end: the encoder lets go of it 30 s after the command, long before the ring is
+    full; a request after that starts it again"""
+    opened, closed, stop = [], [], threading.Event()
+
+    class Radio(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            opened.append(time.monotonic())
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.end_headers()
+            header = io.BytesIO()
+            with wave.open(header, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(48000)
+            head = header.getvalue()
+            try:
+                self.wfile.write(head[:4] + b"\xff" * 4 + head[8:40] + b"\xff" * 4)
+                while not stop.wait(0.1):
+                    self.wfile.write(os.urandom(9600))
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            closed.append(time.monotonic())
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Radio)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    sock = box.rtnl(cfw.hello(BUILD, CAPS_ALL | CAP_RAM_STREAM, **start.next()), keep_open=True)
+    try:
+        report_state(box, box_id, start, 0)
+        ruid = play_url(box_id, f"http://127.0.0.1:{server.server_address[1]}/radio.wav")
+        wait_until(lambda: len(opened) == 1, timeout=5)
+        wait_until(lambda: closed, timeout=40)
+        assert 25 < closed[0] - opened[0] < 38
+        threading.Timer(3, stop.set).start()
+        status, body = kept_connection_request(box, f"/v1/content/{ruid.lower()}")
+        assert status == 200 and len(opened) == 2
+        assert ogg_pages(body[4096:])[0] & 0x02
+    finally:
+        stop.set()
+        sock.close()
+        server.shutdown()
+
+
 def test_stream_prepared_in_vain_starts_again_with_the_request(box, box_id, start):
     """a source that failed when the command came, and a command the box was told to stop: the request of the box
     still gets the whole stream"""

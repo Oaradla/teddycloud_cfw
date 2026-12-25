@@ -28,8 +28,12 @@ error_t stream_buffer_write_header(stream_buffer_t *sb, size_t offset, const voi
 /* appends behind the end, waiting for room: ERROR_ABORTED when *active turns false or the buffer
    is aborted, ERROR_TIMEOUT when no connection was attached and nothing was read for idle_ms */
 error_t stream_buffer_append(stream_buffer_t *sb, const void *data, size_t length, const volatile bool_t *active);
-/* a connection reads from the buffer until it detaches */
-void stream_buffer_attach(stream_buffer_t *sb);
+/* before the first append: a writer that sees no connection attached within wait_ms gives up with
+   ERROR_TIMEOUT, whether the ring is full or not */
+void stream_buffer_expect_reader(stream_buffer_t *sb, uint32_t wait_ms);
+/* a connection reads from the buffer until it detaches; FALSE, and not attached, when the writer
+   gave up waiting for the first one */
+bool_t stream_buffer_attach(stream_buffer_t *sb);
 void stream_buffer_detach(stream_buffer_t *sb);
 /* the writer is done; ended: the stream ends there (its last page ends it) */
 void stream_buffer_close(stream_buffer_t *sb, bool_t ended);

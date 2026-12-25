@@ -10,6 +10,9 @@
 
 /* a box whose connection broke asks again within seconds; without a connection that long the encoder stops */
 #define STREAM_RAM_IDLE_MS (5 * 60 * 1000)
+/* a stream prepared for a play command the box never asks for, such as when it went offline: the encoder stops
+   and lets go of the source; a box asks within about 10 s */
+#define STREAM_RAM_UNSERVED_MS (30 * 1000)
 /* kept before the position sent last, for the bytes a broken connection lost on the way */
 #define STREAM_RAM_KEEP (512 * 1024)
 /* how long a connection waits for the encoder before it checks again */
@@ -145,8 +148,9 @@ void stream_ram_cancel(stream_ctx_t *stream_ctx, const char *ruid)
     }
 }
 
-/* a new RAM stream of the box, which replaces the one it had; NULL when out of memory */
-static stream_ram_t *stream_ram_start(client_ctx_t *client_ctx, tonie_info_t *tonieInfo, const char *ruid, bool_t sweep)
+/* a new RAM stream of the box, which replaces the one it had; served: for a request, not only prepared for a play
+   command. NULL when out of memory */
+static stream_ram_t *stream_ram_start(client_ctx_t *client_ctx, tonie_info_t *tonieInfo, const char *ruid, bool_t sweep, bool_t served)
 {
     settings_t *settings = client_ctx->settings;
     stream_ctx_t *stream_ctx = &client_ctx->state->box.stream_ctx;
@@ -171,6 +175,11 @@ static stream_ram_t *stream_ram_start(client_ctx_t *client_ctx, tonie_info_t *to
     osStrncpy(ram->ruid, ruid, sizeof(ram->ruid) - 1);
     ram->skip_seconds = tonieInfo->json.skip_seconds;
     ram->sweep = sweep;
+    ram->served = served;
+    if (!served)
+    {
+        stream_buffer_expect_reader(ram->buffer, STREAM_RAM_UNSERVED_MS);
+    }
     ram->active = TRUE;
     ram->refs = 3; /* the box state, the encoder task and the caller */
     ram->taskParams = OS_TASK_DEFAULT_PARAMS;
@@ -215,7 +224,7 @@ void stream_ram_prepare(client_ctx_t *client_ctx, const char *ruid)
     if (tonieInfo->json._source_type == CT_SOURCE_STREAM)
     {
         /* without the sweep, which drops the start of the stream: only a request does that */
-        stream_ram_t *ram = stream_ram_start(client_ctx, tonieInfo, text, FALSE);
+        stream_ram_t *ram = stream_ram_start(client_ctx, tonieInfo, text, FALSE, FALSE);
         if (ram != NULL)
         {
             stream_ram_unref(ram);
@@ -248,7 +257,8 @@ error_t stream_ram_serve(HttpConnection *connection, client_ctx_t *client_ctx, t
         /* a stream whose source ended has nothing behind its end */
         past_end = offset >= TONIEFILE_FRAME_SIZE && stream_buffer_closed(stream_ctx->ram->buffer, NULL) &&
                    offset >= stream_buffer_end(stream_ctx->ram->buffer);
-        if (!past_end)
+        /* attached at once: from here on the encoder no longer gives up */
+        if (!past_end && stream_buffer_attach(stream_ctx->ram->buffer))
         {
             ram = stream_ctx->ram;
             ram->refs++;
@@ -279,13 +289,13 @@ error_t stream_ram_serve(HttpConnection *connection, client_ctx_t *client_ctx, t
             return httpWriteResponse(connection, NULL, 0, false);
         }
         bool_t sweep = settings->encode.ffmpeg_sweep_startup_buffer && !cfw_is_virtual_ruid(ruid);
-        ram = stream_ram_start(client_ctx, tonieInfo, ruid, sweep);
+        ram = stream_ram_start(client_ctx, tonieInfo, ruid, sweep, TRUE);
         if (ram == NULL)
         {
             return ERROR_OUT_OF_MEMORY;
         }
         started = TRUE;
-        ram->served = TRUE;
+        stream_buffer_attach(ram->buffer);
         if (sweep)
         {
             osDelayTask(settings->encode.ffmpeg_sweep_delay_ms);
@@ -296,7 +306,6 @@ error_t stream_ram_serve(HttpConnection *connection, client_ctx_t *client_ctx, t
     stream_ctx->stop_on_playback_stop = TRUE;
     stream_buffer_t *buffer = ram->buffer;
     stream_buffer_retain(buffer);
-    stream_buffer_attach(buffer);
     stream_ram_unref(ram);
     TRACE_INFO("Serve RAM stream of %s from %" PRIu32 "%s\r\n", ruid, offset, started ? "" : ", continued");
 

@@ -129,6 +129,25 @@ void test_stream_buffer_writer_stops(void)
     pthread_join(thread, NULL);
     stream_buffer_release(sb);
 
+    /* no first connection in time: the writer gives up with room left, and a connection that comes then is refused */
+    sb = stream_buffer_create(4 * BLOCK, BLOCK, 0);
+    stream_buffer_expect_reader(sb, 50);
+    assert(stream_buffer_append(sb, data, 1, &active) == NO_ERROR);
+    osDelayTask(100);
+    assert(stream_buffer_append(sb, data, 1, &active) == ERROR_TIMEOUT);
+    assert(!stream_buffer_attach(sb));
+    stream_buffer_release(sb);
+
+    /* with one in time it goes on, also after that one is gone */
+    sb = stream_buffer_create(4 * BLOCK, BLOCK, 0);
+    stream_buffer_expect_reader(sb, 50);
+    assert(stream_buffer_attach(sb));
+    osDelayTask(100);
+    assert(stream_buffer_append(sb, data, 1, &active) == NO_ERROR);
+    stream_buffer_detach(sb);
+    assert(stream_buffer_append(sb, data, 1, &active) == NO_ERROR);
+    stream_buffer_release(sb);
+
     /* the encoder stopped, or the buffer aborted */
     sb = stream_buffer_create(2 * BLOCK, BLOCK, 0);
     active = FALSE;
